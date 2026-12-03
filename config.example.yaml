@@ -1,0 +1,44 @@
+# confidential-proxy example configuration (FR-C-01). Full reference: docs/CONFIG.md
+# This file shows the full setup. NER needs the [ner] extra and the LLM checker
+# needs a local OpenAI-compatible server (e.g. Ollama). Without them, set
+# `enabled: false` (the built-in defaults do, D-19).
+listen: { host: 127.0.0.1, port: 8787, shared_secret: null }
+upstream: { base_url: https://api.anthropic.com, timeout_s: 600 }
+default_engagement: null
+passthrough_paths: []
+log_level: INFO
+policies:
+  images: strip            # strip | pass | block
+  count_tokens: sanitize   # sanitize | reject
+  model_notice: true
+  forward_hint_headers: false
+detectors:
+  regex: { enabled: true, extra_patterns: [] }
+  ner:
+    enabled: true
+    backend: gliner        # gliner | presidio
+    model: urchade/gliner_multi_pii-v1
+    threshold: 0.6
+  llm:
+    enabled: true
+    base_url: http://127.0.0.1:11434/v1
+    model: qwen3:14b
+    timeout_s: 60
+    concurrency: 2
+    chunk_tokens: 2000
+    overlap_tokens: 200
+    on_error: block        # block | degrade
+pseudonyms:
+  ipv4_pool: 240.0.0.0/4
+  ipv4_keep_host_octet: true
+  domain_suffix: invalid
+  alias_short_hostnames: true
+  restore: { secret: true, hash: true }
+allowlist:
+  values: []
+  patterns: []
+audit:
+  capture_sanitized_bodies: true
+  retention_days: 30
+vault:
+  unlock: startup          # startup | lazy

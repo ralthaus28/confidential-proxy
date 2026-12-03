@@ -1,0 +1,66 @@
+# Configuration reference
+
+## Sources and precedence
+
+1. **Environment variables** `CPROXY_*` (highest). Nested keys are joined with a double
+   underscore: `CPROXY_UPSTREAM__BASE_URL`, `CPROXY_DETECTORS__LLM__ON_ERROR`. Lists and
+   mappings are given as JSON: `CPROXY_ALLOWLIST__VALUES='["example.org"]'`.
+2. **YAML file**: the file given with `--config`, or else
+   `$XDG_CONFIG_HOME/confidential-proxy/config.yaml` (`~/.config/...` if unset).
+3. **Built-in defaults**.
+
+A file passed with `--config` must exist. If the default file is missing, the built-in
+defaults apply. Unknown keys and invalid values make `cproxy serve` refuse to start
+(exit code 1). Error messages name the key, never the offending value.
+
+`.env` files and secret directories are **not** read.
+
+## Keys
+
+| Key | Default | Description |
+|---|---|---|
+| `listen.host` | `127.0.0.1` | Bind address. A non-loopback address requires `listen.shared_secret` (FR-P-16). |
+| `listen.port` | `8787` | Bind port. |
+| `listen.shared_secret` | `null` | If set, clients must send header `x-cp-token` (FR-C-06; enforced from M1). |
+| `upstream.base_url` | `https://api.anthropic.com` | Upstream API. Must be `https`; plain `http` only to a loopback host (D-21). No credentials, query or fragment. |
+| `upstream.timeout_s` | `600` | Upstream timeout in seconds. |
+| `default_engagement` | `null` | Engagement used when the `x-cp-engagement` header is missing. `null` = reject such requests (FR-E-02). Names: `[a-z0-9][a-z0-9_-]{0,63}`. |
+| `passthrough_paths` | `[]` | Extra paths forwarded without changes. Everything not served is answered with 404 (FR-P-05). |
+| `log_level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`. |
+| `policies.images` | `strip` | `strip`, `pass` or `block` for image/document blocks (FR-S-06). |
+| `policies.count_tokens` | `sanitize` | `sanitize` or `reject` for `/v1/messages/count_tokens` (FR-P-02). |
+| `policies.model_notice` | `true` | Append the constant pseudonym notice as the last system block (FR-S-13). |
+| `policies.forward_hint_headers` | `false` | Forward `x-claude-code-*` headers (FR-P-09). |
+| `detectors.regex.enabled` | `true` | Regex detector (FR-D-03). |
+| `detectors.regex.extra_patterns` | `[]` | List of `{pattern, type, name?}` (FR-D-04). `type` is one of the pseudonym types below. |
+| `detectors.ner.enabled` | `false` | NER detector; needs the `[ner]` extra (D-19). |
+| `detectors.ner.backend` | `gliner` | `gliner` or `presidio`. |
+| `detectors.ner.model` | `urchade/gliner_multi_pii-v1` | Model name. |
+| `detectors.ner.threshold` | `0.6` | 0.0 to 1.0. |
+| `detectors.llm.enabled` | `false` | Local LLM checker; needs an OpenAI-compatible server (D-19). |
+| `detectors.llm.base_url` | `http://127.0.0.1:11434/v1` | Endpoint. |
+| `detectors.llm.model` | `qwen3:14b` | Model name. |
+| `detectors.llm.timeout_s` | `60` | Seconds. |
+| `detectors.llm.concurrency` | `2` | ≥ 1. |
+| `detectors.llm.chunk_tokens` | `2000` | ≥ 1. |
+| `detectors.llm.overlap_tokens` | `200` | Must be smaller than `chunk_tokens`. |
+| `detectors.llm.on_error` | `block` | `block` (fail closed) or `degrade` (D-14). |
+| `pseudonyms.ipv4_pool` | `240.0.0.0/4` | Pool for IPv4 pseudonyms; at least a /16. |
+| `pseudonyms.ipv4_keep_host_octet` | `true` | Keep the last octet (D-09). |
+| `pseudonyms.domain_suffix` | `invalid` | Suffix for pseudo domains (D-10). |
+| `pseudonyms.alias_short_hostnames` | `true` | Register short-hostname and NetBIOS aliases (D-18). |
+| `pseudonyms.restore` | `{}` | Per-type restore flag, e.g. `{secret: false}`. Unlisted types restore (FR-V-10). |
+| `allowlist.values` | `[]` | Exact values never replaced (FR-C-04). |
+| `allowlist.patterns` | `[]` | Regular expressions never replaced. |
+| `audit.capture_sanitized_bodies` | `true` | Store sanitized bodies as sent upstream (FR-A-03). |
+| `audit.retention_days` | `30` | Retention for captures and audit files. |
+| `vault.unlock` | `startup` | `startup` or `lazy`: when vault keys are unlocked (FR-E-04). |
+
+Pseudonym types: `ipv4`, `ipv4_cidr`, `ipv6`, `domain`, `hostname`, `url`, `email`, `upn`,
+`ad_account`, `username`, `org`, `person`, `mac`, `secret`, `hash`, `blob`, `generic`.
+
+## Example
+
+[`config.example.yaml`](../config.example.yaml) shows the full setup with NER and the LLM
+checker enabled. Without the `[ner]` extra or a local LLM server, set their `enabled` to
+`false`, or the corresponding requests will be blocked.

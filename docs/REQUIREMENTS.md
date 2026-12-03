@@ -4,7 +4,7 @@
 |---|---|
 | Document | Software Requirements Specification (SRS) |
 | Version | 0.1 (draft for implementation start) |
-| Status | Decisions D-01 to D-05 fixed; D-06 onward have proposed defaults (see section 12) |
+| Status | Decisions D-01 to D-06 and D-19 to D-22 fixed; D-07 to D-18 have proposed defaults (see section 12) |
 | Audience | Maintainers, contributors, Claude Code sessions working on this repo |
 
 Keywords **MUST**, **MUST NOT**, **SHOULD**, **MAY** follow RFC 2119.
@@ -278,9 +278,11 @@ class Detector(Protocol):
 Example (`config.example.yaml`, MUST be shipped):
 
 ```yaml
-listen: { host: 127.0.0.1, port: 8787 }
+listen: { host: 127.0.0.1, port: 8787, shared_secret: null }
 upstream: { base_url: https://api.anthropic.com, timeout_s: 600 }
 default_engagement: null
+passthrough_paths: []
+log_level: INFO
 policies:
   images: strip            # strip | pass | block
   count_tokens: sanitize   # sanitize | reject
@@ -314,7 +316,11 @@ allowlist:
 audit:
   capture_sanitized_bodies: true
   retention_days: 30
+vault:
+  unlock: startup          # startup | lazy
 ```
+
+The example shows the full setup. Built-in defaults differ for NER and the LLM checker (D-19). All keys are described in `docs/CONFIG.md`.
 
 ### 6.8 Audit and observability (FR-A)
 
@@ -446,12 +452,16 @@ Command name `cproxy` (D-16). Minimum set:
 | D-03 | New findings: auto-replace and log | No interruption during work; review afterwards with `cproxy review`. |
 | D-04 | Restore everywhere (except thinking blocks) | Transparent for Claude Code and MCP tools. Thinking excluded for signature integrity. |
 | D-05 | Project scope = proxy only; MCPs and note importers external/plugins | Keeps core small and auditable. |
+| D-06 | License Apache-2.0 | Patent grant, business-friendly. Fixed in M0. |
+| D-19 | `config.example.yaml` ships exactly the full setup (NER + LLM enabled); **built-in defaults** have `detectors.ner.enabled` and `detectors.llm.enabled` set to `false` | NER needs the `[ner]` extra and the LLM needs a local server. With `on_error: block`, defaults that require them would block every request on a fresh install (NFR-12). |
+| D-20 | Config keys added beyond the original example: `listen.shared_secret`, `passthrough_paths`, `log_level`, `vault.unlock`. Env vars `CPROXY_<KEY>` with `__` for nesting (`CPROXY_UPSTREAM__BASE_URL`), lists/maps as JSON. Precedence: env > YAML > defaults. No `.env` file. Missing default config file ⇒ defaults; missing `--config` file ⇒ refuse start | FR-C-01, FR-C-06, FR-P-05, FR-A-05 and FR-E-04 need these keys. |
+| D-21 | `upstream.base_url` must be `https`; plain `http` only to a loopback host. No credentials/query/fragment | FR-P-17 (TLS on) while allowing the mock upstream (T-04). |
+| D-22 | Config errors never contain input values or user-supplied key names. Only known field names, list indices and placeholders (`<key>`) are shown, plus a "did you mean" hint chosen from valid field names. Unknown config keys are errors | FR-A-02, FR-C-01. A typo in a config could otherwise echo a real value into the terminal. |
 
 ### 12.2 Open, with proposed defaults (change before or during M0 if needed)
 
 | ID | Question | Proposed default |
 |---|---|---|
-| D-06 | License | Apache-2.0 (patent grant, business-friendly) |
 | D-07 | Vault encryption | Field-level AES-256-GCM + HMAC index; key in OS keyring, fallback passphrase (scrypt) |
 | D-08 | Engagement selection | Header `x-cp-engagement` through `ANTHROPIC_CUSTOM_HEADERS` |
 | D-09 | IPv4 pseudonyms | Pool `240.0.0.0/4`, subnet-preserving, keep host octet |
@@ -464,6 +474,15 @@ Command name `cproxy` (D-16). Minimum set:
 | D-16 | CLI name | `cproxy` |
 | D-17 | Default LLM model in example config | A mid-size Qwen model through Ollama; any OpenAI-compatible model works |
 | D-18 | Short-hostname and NetBIOS aliases | On |
+
+### 12.3 Open questions (raised in M0, to resolve in the named milestone)
+
+| ID | Question | Milestone |
+|---|---|---|
+| Q-01 | FR-S-13 appends the model notice after the system block that carries Claude Code's last `cache_control` marker. Confirm this is acceptable for FR-P-14 ("keep block form") and prompt-cache stability, or place the notice before that marker. | M2/M3 |
+| Q-02 | FR-S-05 keeps thinking-block hashes in memory. After a restart, every historic thinking block is scanned detect-only and dropped on any finding. Persist the hashes in the vault DB like FR-D-13? | M6 |
+| Q-03 | FR-D-05 names `location` as an NER type, but section 6.3.1 has no `location` pseudonym type. Map to `generic`, or add `location`? | M4 |
+| Q-04 | Claude Code behaviour assumed by FR-P-02 (`count_tokens` reject ⇒ estimate), FR-S-05 (missing thinking tolerated) and the versions in NFR-09/section 10 must be verified against a real Claude Code. | M1/M6 |
 
 ## 13. Risks
 

@@ -1,0 +1,16 @@
+# Synthetic canary values (section 9, T-05). NOT real data. The list grows to
+# >= 200 values of all types in M3. scripts/check_canaries.py fails if any of
+# these appears in the repository outside tests/fixtures/.
+10.83.217.44
+172.29.141.9
+fd3c:9a71:42be::17
+zentrovax.lan
+srv-fin-db02.zentrovax.lan
+https://intranet.krellmund-logistik.ch/hr/payroll
+k.vandersloot@krellmund-logistik.ch
+ZENTROVAX\svc_backup_7731
+p.oyelaran-hesse
+Krellmund Logistik AG
+Ilsabeth Varnhagen-Quist
+5e:44:9c:a1:07:3b
+Wint3rQuarz!Fjord_2291
