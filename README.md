@@ -6,8 +6,9 @@ customer names, secrets) with stable, type-preserving pseudonyms. Inbound, it re
 them. Claude Code and your local tools (MCP servers, shell) work with real values. The
 model provider sees only pseudonyms.
 
-> **Status: pre-alpha (milestone M0).** Only the scaffold exists: configuration, CLI
-> skeleton and `/healthz`. The proxy does **not** forward or sanitize anything yet.
+> **Status: pre-alpha (milestone M1).** The proxy relays the Messages API (including
+> streaming) but does **not sanitize anything yet**. Content requests are refused unless
+> `CPROXY_UNSAFE_PASSTHROUGH=1` is set for protocol testing with synthetic data.
 > Do not use it with real engagement data before version 0.1.0 (milestone M3).
 
 The full specification is [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
@@ -22,6 +23,7 @@ curl http://127.0.0.1:8787/healthz
 ```
 
 Configuration reference: [`docs/CONFIG.md`](docs/CONFIG.md).
+Claude Code setup: [`docs/CLAUDE_CODE_SETUP.md`](docs/CLAUDE_CODE_SETUP.md).
 
 ## Limits: what this proxy does not guarantee
 
@@ -33,8 +35,8 @@ The proxy reduces exposure. It does not certify that no confidential data leaves
   controller and 40 Windows hosts".
 - **The local machine is trusted.** A compromised workstation or vault key defeats the system.
 - **Only API traffic through `ANTHROPIC_BASE_URL` is covered.** OAuth token refresh,
-  account calls and telemetry are not. See `docs/CLAUDE_CODE_SETUP.md` (planned) for how
-  to minimise that traffic.
+  account calls and telemetry are not. See [`docs/CLAUDE_CODE_SETUP.md`](docs/CLAUDE_CODE_SETUP.md)
+  for how to minimise that traffic.
 - **The local LLM checker can be prompt-injected** by tool output. It therefore only adds
   findings and never removes those of other detectors.
 

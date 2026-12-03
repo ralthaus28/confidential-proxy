@@ -1,35 +1,262 @@
-"""ASGI application.
+"""ASGI application: routes, request guards and the upstream relay.
 
-M0 scope: ``GET /healthz`` (FR-A-04) and deny-by-default 404 for every other
-path (FR-P-05). Proxy routes arrive in M1.
+Request flow for content-bearing endpoints (FR-S-01):
+token check -> engagement -> body decode -> sanitizer (fail closed) -> upstream ->
+relay (JSON or SSE, restore hook arrives in M2).
 """
 
 from __future__ import annotations
 
+import hmac
+import json
 import logging
+import os
+import time
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 
+import httpx
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from confidential_proxy.config import Config
+from confidential_proxy.engagement import ENGAGEMENT_HEADER, EngagementError, resolve_engagement
+from confidential_proxy.restore.sse import SseParser
+from confidential_proxy.sanitize.pipeline import (
+    Endpoint,
+    PipelineBlocked,
+    RequestContext,
+    Sanitizer,
+    sanitize_or_block,
+    select_sanitizer,
+)
+from confidential_proxy.upstream import create_client, request_headers, response_headers
 
 log = logging.getLogger(__name__)
 
+TOKEN_HEADER = "x-cp-token"  # noqa: S105 - header name, not a secret
+REQUEST_ID_HEADER = b"x-cp-request-id"
+PASSTHROUGH_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 
-def anthropic_error(status: int, error_type: str, message: str) -> JSONResponse:
+STREAM_ERROR_EVENT = (
+    b"event: error\ndata: "
+    + json.dumps(
+        {
+            "type": "error",
+            "error": {
+                "type": "api_error",
+                "message": "confidential-proxy: upstream stream interrupted",
+            },
+        }
+    ).encode()
+    + b"\n\n"
+)
+
+
+def anthropic_error(
+    status: int, error_type: str, message: str, request_id: str | None = None
+) -> JSONResponse:
     """Error body in the shape Claude Code expects from the Messages API."""
-    return JSONResponse(
+    resp = JSONResponse(
         {"type": "error", "error": {"type": error_type, "message": message}},
         status_code=status,
     )
+    if request_id:
+        resp.raw_headers.append((REQUEST_ID_HEADER, request_id.encode()))
+    return resp
+
+
+@dataclass
+class _State:
+    config: Config
+    sanitizer: Sanitizer
+    client: httpx.AsyncClient | None = None
+    reported_dropped: set[str] | None = None
+
+
+def _state(request: Request) -> _State:
+    state: _State = request.app.state.proxy
+    return state
+
+
+def _new_request_id() -> str:
+    return "cp_" + uuid.uuid4().hex[:20]
+
+
+def _check_token(request: Request, config: Config) -> bool:
+    """FR-C-06: constant-time comparison of x-cp-token with the shared secret."""
+    secret = config.listen.shared_secret
+    if secret is None:
+        return True
+    given = request.headers.get(TOKEN_HEADER, "")
+    return hmac.compare_digest(given.encode(), secret.get_secret_value().encode())
 
 
 async def healthz(_request: Request) -> Response:
     """Liveness only. Readiness (vault unlocked, detectors up) is ``/readyz`` (M2+)."""
     return JSONResponse({"status": "ok"})
+
+
+async def api_hello(_request: Request) -> Response:
+    """FR-P-04: Claude Code's connection-warming probe, answered locally."""
+    return Response(status_code=200)
+
+
+async def messages(request: Request) -> Response:
+    return await _content_endpoint(request, "messages")
+
+
+async def count_tokens(request: Request) -> Response:
+    return await _content_endpoint(request, "count_tokens")
+
+
+async def _content_endpoint(request: Request, endpoint: Endpoint) -> Response:
+    st = _state(request)
+    rid = _new_request_id()
+    if not _check_token(request, st.config):
+        return anthropic_error(401, "authentication_error", "invalid or missing x-cp-token", rid)
+    try:
+        engagement = resolve_engagement(request.headers.get(ENGAGEMENT_HEADER), st.config)
+    except EngagementError as exc:
+        return anthropic_error(400, "invalid_request_error", str(exc), rid)
+
+    if endpoint == "count_tokens" and st.config.policies.count_tokens == "reject":
+        # D-26: 404 so Claude Code treats the endpoint as unavailable.
+        return anthropic_error(404, "not_found_error", "count_tokens disabled by proxy policy", rid)
+
+    body = await request.body()
+    # FR-S-12: decode failure aborts like a post-check hit (422).
+    try:
+        parsed = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return anthropic_error(422, "invalid_request_error", "request body is not valid JSON", rid)
+    if not isinstance(parsed, dict):
+        return anthropic_error(
+            422, "invalid_request_error", "request body must be a JSON object", rid
+        )
+
+    ctx = RequestContext(request_id=rid, engagement=engagement, endpoint=endpoint)
+    try:
+        sanitized = await sanitize_or_block(st.sanitizer, body, ctx)
+    except PipelineBlocked as exc:
+        log.warning("request %s blocked: %s", rid, exc.reason)
+        error_type = "api_error" if exc.status >= 500 else "invalid_request_error"
+        return anthropic_error(
+            exc.status, error_type, f"blocked by confidential-proxy: {exc.reason}", rid
+        )
+    return await _forward(request, st, rid, sanitized, engagement)
+
+
+async def models(request: Request) -> Response:
+    """FR-P-03: pass through unchanged."""
+    return await _guarded_passthrough(request)
+
+
+async def passthrough(request: Request) -> Response:
+    """FR-P-05: explicitly configured paths, forwarded unchanged (body included)."""
+    return await _guarded_passthrough(request)
+
+
+async def _guarded_passthrough(request: Request) -> Response:
+    st = _state(request)
+    rid = _new_request_id()
+    if not _check_token(request, st.config):
+        return anthropic_error(401, "authentication_error", "invalid or missing x-cp-token", rid)
+    body = await request.body()
+    return await _forward(request, st, rid, body, engagement=None)
+
+
+async def _forward(
+    request: Request, st: _State, rid: str, body: bytes, engagement: str | None
+) -> Response:
+    assert st.client is not None, "lifespan did not start"  # noqa: S101 - programming error
+    started = time.monotonic()
+    url = st.config.upstream.base_url + request.url.path
+    if request.url.query:
+        url += "?" + request.url.query
+    headers, dropped = request_headers(request.headers.raw, st.config)
+    _report_dropped(st, dropped)
+
+    upstream_req = st.client.build_request(request.method, url, headers=headers, content=body)
+    try:
+        resp = await st.client.send(upstream_req, stream=True)
+    except httpx.TimeoutException:
+        log.warning("request %s: upstream timeout", rid)
+        return anthropic_error(504, "api_error", "confidential-proxy: upstream timeout", rid)
+    except httpx.HTTPError as exc:
+        log.warning("request %s: upstream unreachable (%s)", rid, type(exc).__name__)
+        return anthropic_error(502, "api_error", "confidential-proxy: upstream unreachable", rid)
+
+    out_headers = response_headers(resp.headers.raw)
+    out_headers.append((REQUEST_ID_HEADER, rid.encode()))
+    log.info(
+        "%s %s %s -> %d engagement=%s upstream_request_id=%s ttfb_ms=%d",
+        rid,
+        request.method,
+        request.url.path,
+        resp.status_code,
+        engagement or "-",
+        resp.headers.get("request-id", "-"),
+        (time.monotonic() - started) * 1000,
+    )
+
+    content_type = resp.headers.get("content-type", "")
+    if content_type.startswith("text/event-stream"):
+        streaming = StreamingResponse(_relay_sse(resp, rid), status_code=resp.status_code)
+        streaming.raw_headers = out_headers
+        return streaming
+
+    try:
+        content = await resp.aread()
+    except httpx.HTTPError as exc:
+        log.warning("request %s: upstream body read failed (%s)", rid, type(exc).__name__)
+        return anthropic_error(
+            502, "api_error", "confidential-proxy: upstream body read failed", rid
+        )
+    finally:
+        await resp.aclose()
+    plain = Response(content, status_code=resp.status_code)
+    plain.raw_headers = [*out_headers, (b"content-length", str(len(content)).encode())]
+    return plain
+
+
+async def _relay_sse(resp: httpx.Response, rid: str) -> AsyncIterator[bytes]:
+    """Relay complete SSE events as soon as they arrive (FR-P-12).
+
+    M1 relays events unchanged; M2 adds restoration per event (FR-R-05).
+    """
+    parser = SseParser()
+    try:
+        async for chunk in resp.aiter_bytes():
+            events = parser.feed(chunk)
+            if events:
+                yield b"".join(e.raw for e in events)
+        tail = parser.pending()
+        if tail.strip():
+            log.warning("request %s: upstream stream ended inside an event", rid)
+            yield STREAM_ERROR_EVENT
+        elif tail:
+            yield tail
+    except httpx.HTTPError as exc:
+        log.warning("request %s: upstream stream interrupted (%s)", rid, type(exc).__name__)
+        yield STREAM_ERROR_EVENT
+    finally:
+        await resp.aclose()
+
+
+def _report_dropped(st: _State, dropped: list[str]) -> None:
+    """Log each dropped request header name once per process (names only, D-24)."""
+    if st.reported_dropped is None:
+        st.reported_dropped = set()
+    for name in dropped:
+        if name not in st.reported_dropped:
+            st.reported_dropped.add(name)
+            log.info("dropping request header not in forward policy: %s", name)
 
 
 async def _http_exception(request: Request, exc: Exception) -> Response:
@@ -44,10 +271,31 @@ async def _http_exception(request: Request, exc: Exception) -> Response:
     return anthropic_error(exc.status_code, "api_error", "request rejected")
 
 
-def create_app(config: Config) -> Starlette:
+def create_app(config: Config, sanitizer: Sanitizer | None = None) -> Starlette:
+    """Build the app. Without an explicit sanitizer, it is chosen from the environment (D-23)."""
+    state = _State(config=config, sanitizer=sanitizer or select_sanitizer(os.environ))
+
+    @asynccontextmanager
+    async def lifespan(_app: Starlette) -> AsyncIterator[None]:
+        state.client = create_client(config)
+        try:
+            yield
+        finally:
+            await state.client.aclose()
+
+    routes = [
+        Route("/healthz", healthz, methods=["GET"]),
+        Route("/api/hello", api_hello, methods=["HEAD"]),
+        Route("/v1/messages", messages, methods=["POST"]),
+        Route("/v1/messages/count_tokens", count_tokens, methods=["POST"]),
+        Route("/v1/models", models, methods=["GET"]),
+        *(Route(p, passthrough, methods=PASSTHROUGH_METHODS) for p in config.passthrough_paths),
+    ]
     app = Starlette(
-        routes=[Route("/healthz", healthz, methods=["GET"])],
+        routes=routes,
         exception_handlers={HTTPException: _http_exception},
+        lifespan=lifespan,
     )
+    app.state.proxy = state
     app.state.config = config
     return app

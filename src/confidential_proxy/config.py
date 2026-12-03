@@ -104,9 +104,48 @@ class ListenConfig(_Strict):
     """FR-C-06: if set, clients must send ``x-cp-token``. Required off loopback."""
 
 
+_HEADER_NAME = re.compile(r"^[a-z0-9!#$%&'*+.^_`|~-]+$")
+TRANSPORT_HEADERS = frozenset(
+    {
+        "host",
+        "content-length",
+        "connection",
+        "keep-alive",
+        "proxy-connection",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+        "accept-encoding",
+    }
+)
+"""Request headers that describe the client->proxy hop; never forwarded (see upstream.py)."""
+
+BUILTIN_PATHS = frozenset(
+    {"/healthz", "/api/hello", "/v1/messages", "/v1/messages/count_tokens", "/v1/models"}
+)
+_PASSTHROUGH_PATH = re.compile(r"^/[A-Za-z0-9._~/-]*$")
+
+
 class UpstreamConfig(_Strict):
     base_url: str = "https://api.anthropic.com"
     timeout_s: float = Field(default=600.0, gt=0)
+    extra_request_headers: list[str] = Field(default_factory=list)
+    """D-24: additional request header names forwarded upstream (case-insensitive)."""
+
+    @field_validator("extra_request_headers")
+    @classmethod
+    def _headers(cls, value: list[str]) -> list[str]:
+        out = []
+        for name in value:
+            lower = name.strip().lower()
+            if not _HEADER_NAME.fullmatch(lower):
+                raise ValueError("invalid header name")
+            if lower in TRANSPORT_HEADERS or lower.startswith("x-cp-"):
+                raise ValueError("header is managed by the proxy and cannot be forwarded")
+            out.append(lower)
+        return out
 
     @field_validator("base_url")
     @classmethod
@@ -238,8 +277,12 @@ class Config(BaseSettings):
     @classmethod
     def _paths(cls, value: list[str]) -> list[str]:
         for path in value:
-            if not path.startswith("/") or "?" in path or "#" in path:
-                raise ValueError("passthrough paths must be absolute paths without query")
+            if not _PASSTHROUGH_PATH.fullmatch(path):
+                raise ValueError(
+                    "passthrough paths must be absolute paths of letters, digits and ._~/-"
+                )
+            if path in BUILTIN_PATHS:
+                raise ValueError("passthrough paths cannot override built-in routes")
         return value
 
     @model_validator(mode="after")

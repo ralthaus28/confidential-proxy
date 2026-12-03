@@ -93,6 +93,8 @@ def test_empty_file_gives_defaults(tmp_path: Path) -> None:
         ("detectors: { regex: { extra_patterns: [{pattern: 'x', type: bogus}] } }\n", "type"),
         ("default_engagement: ../etc\n", "default_engagement"),
         ("passthrough_paths: ['v1/x']\n", "passthrough_paths"),
+        ("passthrough_paths: ['/v1/{x}']\n", "passthrough_paths"),
+        ("passthrough_paths: ['/v1/messages']\n", "built-in routes"),
         ("log_level: LOUD\n", "log_level"),
     ],
 )

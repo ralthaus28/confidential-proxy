@@ -76,6 +76,9 @@ def serve(config: ConfigOpt = None) -> None:
     logging.basicConfig(
         level=cfg.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s"
     )
+    # httpx logs every request URL incl. query string at INFO; we log our own summary.
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     uvicorn.run(
         create_app(cfg),
         host=cfg.listen.host,
