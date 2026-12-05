@@ -9,12 +9,18 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+import time
+from collections import Counter
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from confidential_proxy.config import Config
+    from confidential_proxy.detectors.regex import RegexDetector
     from confidential_proxy.engagement import Engagements
+    from confidential_proxy.sanitize.spans import Span
     from confidential_proxy.vault.matcher import VaultMatcher
 
 log = logging.getLogger(__name__)
@@ -29,11 +35,23 @@ class RequestContext:
     endpoint: Endpoint
 
 
+@dataclass
+class SanitizeReport:
+    """Audit facts about one request (FR-A-01). Never contains real values."""
+
+    new_entries: list[dict[str, str]] = field(default_factory=list)
+    replacements: dict[str, int] = field(default_factory=dict)
+    cache_hits: int = 0
+    cache_misses: int = 0
+    durations_ms: dict[str, float] = field(default_factory=dict)
+
+
 @dataclass(frozen=True, slots=True)
 class Sanitized:
     body: bytes
     matcher: VaultMatcher | None
     """Matcher for restoring the response; None means do not restore."""
+    report: SanitizeReport = field(default_factory=SanitizeReport)
 
 
 class PipelineBlocked(Exception):
@@ -55,6 +73,8 @@ class Sanitizer(Protocol):
 
 
 class VaultSanitizer:
+    """Two-pass pipeline (D-41): detect + allocate, then replace + post-check."""
+
     name = "vault"
 
     def __init__(self, config: Config, engagements: Engagements) -> None:
@@ -64,9 +84,34 @@ class VaultSanitizer:
         self._engagements = engagements
         self._cache = BlockCache()
 
-    async def sanitize(self, body: bytes, ctx: RequestContext) -> Sanitized:
-        from confidential_proxy.sanitize.walker import RequestWalker
+    def _detector(self, engagement: str, matcher: VaultMatcher) -> RegexDetector | None:
+        from confidential_proxy.config import AllowlistConfig
+        from confidential_proxy.detectors.allowlist import Allowlist
+        from confidential_proxy.detectors.regex import RegexDetector
 
+        cfg = self._config.detectors.regex
+        if not cfg.enabled:
+            return None
+        overrides = self._engagements.overrides(engagement)
+        vault = self._engagements.open(engagement)
+        allow = Allowlist(
+            self._config.allowlist,
+            extra=[overrides.allowlist, AllowlistConfig(values=sorted(matcher.allowlisted))],
+        )
+        return RegexDetector(
+            allow,
+            known_domains=frozenset(matcher.known_domains),
+            extra_patterns=[*cfg.extra_patterns, *overrides.extra_patterns],
+            domain_suffix=vault.pseudonyms.domain_suffix,
+            ipv4_pool=vault.pseudonyms.ipv4_pool,
+        )
+
+    async def sanitize(self, body: bytes, ctx: RequestContext) -> Sanitized:
+        from confidential_proxy.sanitize.walker import DetectWalker, RequestWalker
+
+        report = SanitizeReport()
+        hits0, misses0 = self._cache.hits, self._cache.misses
+        t0 = time.monotonic()
         snapshot = self._engagements.snapshot(ctx.engagement)
         try:
             parsed = json.loads(body)
@@ -74,17 +119,75 @@ class VaultSanitizer:
             raise PipelineBlocked("decode_error") from None
         if not isinstance(parsed, dict):
             raise PipelineBlocked("decode_error")
+        attribution = self._config.policies.attribution_pattern
+        detector = self._detector(ctx.engagement, snapshot.matcher)
+        if detector is not None:
+            scan = DetectWalker(
+                snapshot.matcher, engagement=ctx.engagement, cache=self._cache,
+                detector=detector, attribution_pattern=attribution,
+            )  # fmt: skip
+            scan.walk(parsed)
+            report.new_entries = self._allocate(ctx, snapshot.matcher, scan.findings)
+            scan.commit()
+            if report.new_entries:
+                snapshot = self._engagements.snapshot(ctx.engagement)
+                detector = self._detector(ctx.engagement, snapshot.matcher)
+        t1 = time.monotonic()
+        stats: Counter[tuple[str, str]] = Counter()
         walker = RequestWalker(
             snapshot.matcher,
             engagement=ctx.engagement,
             version=snapshot.version,
             cache=self._cache,
             model_notice=self._config.policies.model_notice,
-            attribution_pattern=self._config.policies.attribution_pattern,
+            attribution_pattern=attribution,
+            detector=detector,
+            stats=stats,
         )
         out = walker.walk(parsed)
         data = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode()
-        return Sanitized(data, snapshot.matcher)
+        t2 = time.monotonic()
+        report.replacements = {f"{t}:{d}": n for (t, d), n in sorted(stats.items())}
+        report.cache_hits = self._cache.hits - hits0
+        report.cache_misses = self._cache.misses - misses0
+        report.durations_ms = {"detect": (t1 - t0) * 1000, "sanitize": (t2 - t1) * 1000}
+        return Sanitized(data, snapshot.matcher, report)
+
+    def _allocate(
+        self, ctx: RequestContext, matcher: VaultMatcher, findings: Mapping[tuple[str, str], Span]
+    ) -> list[dict[str, str]]:
+        """FR-D-15 / D-03: store new findings; a collision blocks the request (FR-V-07)."""
+        from confidential_proxy.vault.normalize import normalize
+        from confidential_proxy.vault.store import VaultCollision, VaultFull
+
+        vault = self._engagements.open(ctx.engagement)
+        new: list[dict[str, str]] = []
+        for (etype, value), span in sorted(findings.items(), key=lambda kv: kv[1].start):
+            try:
+                norm = normalize(etype, value)  # type: ignore[arg-type]
+            except ValueError:
+                continue
+            if norm in matcher.by_normalized or norm.lower() in matcher.allowlisted:
+                continue
+            before = vault.version
+            try:
+                entry = vault.add(
+                    etype,  # type: ignore[arg-type]
+                    value,
+                    source=f"detector:{span.detector}",
+                    confidence=span.confidence,
+                    request_id=ctx.request_id,
+                )
+            except VaultCollision:
+                raise PipelineBlocked("vault_collision") from None
+            except VaultFull:
+                raise PipelineBlocked("vault_full") from None
+            except ValueError:
+                continue
+            if vault.version != before:
+                new.append({"pseudonym": entry.pseudonym, "type": entry.type,
+                            "detector": span.detector})  # fmt: skip
+        return new
 
 
 async def sanitize_or_block(sanitizer: Sanitizer, body: bytes, ctx: RequestContext) -> Sanitized:

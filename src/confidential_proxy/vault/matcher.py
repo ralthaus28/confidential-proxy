@@ -13,7 +13,11 @@ from dataclasses import dataclass
 import ahocorasick
 
 from confidential_proxy.config import EntityType
-from confidential_proxy.vault.normalize import lower_preserving_length, normalize
+from confidential_proxy.vault.normalize import (
+    lower_preserving_length,
+    normalize,
+    registrable_domain,
+)
 from confidential_proxy.vault.store import Entry
 
 NO_BOUNDARY_TYPES = frozenset({"secret", "hash", "blob"})
@@ -70,15 +74,28 @@ class VaultMatcher:
         self._cs = _Automaton()
         self._pseudo = _Automaton()
         self._restores = restores
+        self.by_normalized: dict[str, Entry] = {}
+        """Normalized real value -> active entry, for mapping detector spans (FR-S pipeline)."""
+        self.allowlisted: set[str] = set()
+        """Normalized values with status ``allowlisted`` (FR-S-10)."""
+        self.known_domains: set[str] = set()
+        """Registrable domains and NetBIOS names in the vault (D-37)."""
         for e in entries:
             self._pseudo.add(e.pseudonym.lower(), e)
-            if e.status != "active" or not e.matchable:
-                continue
             display = e.real.reveal()
             try:
-                forms = {display, normalize(e.type, display)}
+                norm = normalize(e.type, display)
             except ValueError:
-                forms = {display}
+                norm = display
+            if e.type in ("domain", "hostname"):
+                self.known_domains.add(registrable_domain(norm) if "." in norm else norm)
+            if e.status == "allowlisted":
+                self.allowlisted.add(norm.lower())
+                continue
+            self.by_normalized.setdefault(norm, e)
+            if e.status != "active" or not e.matchable:
+                continue
+            forms = {display, norm}
             for form in forms:
                 if e.case_insensitive:
                     self._ci.add(lower_preserving_length(form), e)

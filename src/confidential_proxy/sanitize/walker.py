@@ -16,11 +16,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from typing import Any
 
 from confidential_proxy.sanitize.pipeline import PipelineBlocked
-from confidential_proxy.sanitize.text import post_check, sanitize_text
+from confidential_proxy.sanitize.spans import Span
+from confidential_proxy.sanitize.text import TextDetector, post_check, sanitize_text
 from confidential_proxy.vault.matcher import VaultMatcher
 
 MODEL_NOTICE = (
@@ -76,8 +77,12 @@ class RequestWalker:
         cache: BlockCache,
         model_notice: bool = True,
         attribution_pattern: str | None = None,
+        detector: TextDetector | None = None,
+        stats: Counter[tuple[str, str]] | None = None,
     ) -> None:
         self._m = matcher
+        self._detector = detector
+        self.stats: Counter[tuple[str, str]] = stats if stats is not None else Counter()
         self._engagement = engagement
         self._version = version
         self._cache = cache
@@ -231,8 +236,8 @@ class RequestWalker:
         return value
 
     def _text(self, text: str) -> str:
-        out = sanitize_text(text, self._m)
-        if post_check(out, self._m):
+        out = sanitize_text(text, self._m, self._detector, self.stats)
+        if post_check(out, self._m, self._detector):
             raise PipelineBlocked("post_check")
         return out
 
@@ -243,14 +248,69 @@ class RequestWalker:
             raise PipelineBlocked("tool_name")
         return out
 
-    def _cached(self, kind: str, value: Json, fn: Any) -> Json:
+    def _cache_key(self, kind: str, value: Json) -> tuple[str, int, str, str]:
         digest = hashlib.sha256(
             json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
         ).hexdigest()
-        key = (self._engagement, self._version, kind, digest)
+        return (self._engagement, self._version, kind, digest)
+
+    def _cached(self, kind: str, value: Json, fn: Any) -> Json:
+        key = self._cache_key(kind, value)
         hit, cached = self._cache.get(key)
         if hit:
-            return cached
+            result, delta = cached
+            self.stats.update(delta)
+            return result
+        before = Counter(self.stats)
         result = fn(value)
-        self._cache.put(key, result)
+        self._cache.put(key, (result, self.stats - before))
         return result
+
+
+class DetectWalker(RequestWalker):
+    """Pass 1 (D-41): visit exactly the strings pass 2 sanitizes, collect detector findings.
+
+    Blocks scanned once are remembered per content hash (independent of the vault
+    version), but only after their findings were stored (``commit``).
+    """
+
+    def __init__(
+        self,
+        matcher: VaultMatcher,
+        *,
+        engagement: str,
+        cache: BlockCache,
+        detector: TextDetector,
+        attribution_pattern: str | None = None,
+    ) -> None:
+        super().__init__(matcher, engagement=engagement, version=-1, cache=cache,
+                         model_notice=False, attribution_pattern=attribution_pattern,
+                         detector=detector)  # fmt: skip
+        self.findings: dict[tuple[str, str], Span] = {}
+        self._pending: list[tuple[str, int, str, str]] = []
+
+    def _text(self, text: str) -> str:
+        assert self._detector is not None  # noqa: S101 - set in __init__
+        pseudo = [h for h, _ in self._m.find_pseudonyms(text)]
+        for span in self._detector.detect_sync(text):
+            if any(span.start < h.end and h.start < span.end for h in pseudo):
+                continue  # FR-S-09: issued pseudonyms are never findings
+            value = text[span.start : span.end]
+            self.findings.setdefault((span.type, value), span)
+        return text
+
+    def _tool_name(self, name: str) -> str:
+        return self._text(name)
+
+    def _cached(self, kind: str, value: Json, fn: Any) -> Json:
+        key = self._cache_key("detect:" + kind, value)
+        hit, _ = self._cache.get(key)
+        if not hit:
+            fn(value)
+            self._pending.append(key)
+        return value
+
+    def commit(self) -> None:
+        for key in self._pending:
+            self._cache.put(key, True)
+        self._pending.clear()

@@ -282,6 +282,21 @@ class Vault:
             )
         return entry
 
+    def allowlist(self, etype: EntityType, value: str) -> Entry:
+        """FR-S-10, ``cproxy allow``: mark a value as never to be replaced."""
+        with self.transaction() as txn:
+            entry = self.lookup(etype, value)
+            if entry is None:
+                from confidential_proxy.vault.allocator import Allocator
+
+                entry = Allocator(txn, self.pseudonyms).register(etype, value, source="allow")
+            txn.conn.execute("UPDATE entries SET status='allowlisted' WHERE id=?", (entry.id,))
+            txn.changed = True
+        found = self.lookup_pseudonym(entry.pseudonym)
+        if found is None:
+            raise VaultError("vault update not readable")
+        return found
+
     @contextmanager
     def transaction(self) -> Iterator[VaultTxn]:
         self._conn.execute("BEGIN IMMEDIATE")
