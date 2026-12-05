@@ -10,7 +10,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from confidential_proxy.config import Config, default_data_dir, validate_engagement_name
+import yaml
+from pydantic import ValidationError
+
+from confidential_proxy.config import (
+    Config,
+    EngagementOverrides,
+    default_data_dir,
+    validate_engagement_name,
+)
 from confidential_proxy.sanitize.pipeline import PipelineBlocked
 from confidential_proxy.vault.keys import VaultKeyError
 from confidential_proxy.vault.matcher import VaultMatcher
@@ -54,7 +62,27 @@ class Engagements:
         self._passphrases = dict(passphrases or {})
         self._vaults: dict[str, Vault] = {}
         self._snapshots: dict[str, VaultSnapshot] = {}
+        self._overrides: dict[str, tuple[float, EngagementOverrides]] = {}
         self._lock = threading.Lock()
+
+    def overrides(self, name: str) -> EngagementOverrides:
+        """FR-C-02: per-engagement allowlist and patterns; reloaded when the file changes."""
+        path = self.path(name).parent / "engagement.yaml"
+        try:
+            mtime = path.stat().st_mtime
+        except FileNotFoundError:
+            return EngagementOverrides()
+        cached = self._overrides.get(name)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            loaded = EngagementOverrides.model_validate(data)
+        except (yaml.YAMLError, ValidationError, OSError):
+            log.error("engagement %s: invalid engagement.yaml; requests are blocked", name)
+            raise PipelineBlocked("engagement_config") from None
+        self._overrides[name] = (mtime, loaded)
+        return loaded
 
     # --- lifecycle -------------------------------------------------------------------------
 
@@ -135,6 +163,10 @@ class Engagements:
                 snap = VaultSnapshot(name, version, matcher)
                 self._snapshots[name] = snap
             return snap
+
+    def matchers(self) -> list[VaultMatcher]:
+        """Matchers of all unlocked engagements (for the log filter, FR-A-02)."""
+        return [s.matcher for s in list(self._snapshots.values())]
 
     def unlock_all(self) -> list[str]:
         """FR-E-04 ``startup``: open every engagement; returns names that stay locked."""

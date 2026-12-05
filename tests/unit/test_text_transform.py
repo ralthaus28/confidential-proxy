@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from confidential_proxy.restore.text import StreamingTextRestorer, restore_text
+from confidential_proxy.restore.text import StreamingTextRestorer, restore_text, unknown_pseudonyms
 from confidential_proxy.sanitize.spans import Span, merge_spans
 from confidential_proxy.sanitize.text import post_check, sanitize_text
 from confidential_proxy.vault.matcher import VaultMatcher
@@ -150,3 +150,15 @@ def test_streaming_restore_holds_back_split_pseudonyms(vault: Vault, m: VaultMat
 
 def test_reprs_do_not_leak(m: VaultMatcher, canaries: list[str]) -> None:
     assert "example-canary" not in repr(m)
+
+
+def test_unknown_pseudonyms(vault: Vault, m: VaultMatcher) -> None:  # FR-R-07
+    host = p(vault, "hostname", "dc01.example-canary.lan")
+    text = f"{host} h9999.org77.invalid 240.9.9.9 user9999 SECRET-0999 main.py 10.0.0.1"
+    assert unknown_pseudonyms(text, m) == [
+        "h9999.org77.invalid",
+        "240.9.9.9",
+        "user9999",
+        "SECRET-0999",
+    ]
+    assert restore_text("h9999.org77.invalid", m) == "h9999.org77.invalid"

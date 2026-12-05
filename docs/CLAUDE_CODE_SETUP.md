@@ -1,8 +1,7 @@
 # Using confidential-proxy with Claude Code
 
-> **Milestone M2:** the proxy replaces values stored in the engagement vault, but values
-> cannot be seeded and nothing is detected yet (M3). Use it only with synthetic data, in a
-> throwaway directory, until version 0.1.0 (M3).
+> **Version 0.1.0:** seed what you know (see the README workflow) before the first
+> session; names of people and organisations are not detected automatically yet (M4).
 
 ## 1. Create an engagement and start the proxy
 
@@ -69,6 +68,10 @@ Claude Code terminal, logged in with Pro/Max, `ANTHROPIC_BASE_URL` set as above:
 | 5 | Run `/compact` | Works |
 | 6 | Enable extended thinking for one turn | Works |
 | 7 | Stop the proxy, send a message, restart the proxy | Claude Code shows a connection error, then recovers |
+
+After the session, check `~/.local/state/confidential-proxy/demo/captures/` (gzip JSON): it
+holds exactly what was sent upstream. Its first system block shows whether the attribution
+pattern (`policies.attribution_pattern`, Q-04) matches your Claude Code version.
 
 Afterwards, please send back the proxy log lines `dropping request header not in forward
 policy: ...`. They show which headers Claude Code sends that the allow-list (D-24) drops.

@@ -1,0 +1,101 @@
+{
+  "model": "claude-x",
+  "max_tokens": 1000,
+  "system": [
+    {
+      "type": "text",
+      "text": "x-anthropic-billing-header: cc_version=2.1.337.abc; cc_entrypoint=cli; cch=00000;"
+    }
+  ],
+  "tools": [
+    {
+      "name": "Bash",
+      "description": "Run a shell command",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    {
+      "name": "mcp__glimmerfield-reptor__add_finding",
+      "description": "Add a finding to the Glimmerfield Bauwerk AG report",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "affected_host": {
+            "type": "string",
+            "default": "web.glimmerfield.lan"
+          }
+        }
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "enumerate the share"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_01",
+          "name": "Bash",
+          "input": {
+            "command": "nxc smb 10.66.4.20 -u o.prewitt -p 'Hollyhock#77'"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_01",
+          "content": "SMB  10.66.4.20  445  DC1  [+] GLIMMER\\o.prewitt:Hollyhock#77 (Pwn3d!)\nSMB  10.66.4.21  445  FS2  [*] Windows Server 2022 (name:FS2) (domain:glimmerfield.lan)"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_02",
+          "name": "mcp__glimmerfield-reptor__add_finding",
+          "input": {
+            "affected_host": "fs2.glimmerfield.lan",
+            "title": "SMB signing disabled"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_02",
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"id\": \"f-17\", \"project\": \"Glimmerfield Bauwerk AG\"}"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "tool_choice": {
+    "type": "auto"
+  }
+}

@@ -15,12 +15,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import marshal
 import re
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from typing import Any
 
 from confidential_proxy.sanitize.pipeline import PipelineBlocked
-from confidential_proxy.sanitize.text import post_check, sanitize_text
+from confidential_proxy.sanitize.spans import Span
+from confidential_proxy.sanitize.text import TextDetector, post_check, sanitize_text
 from confidential_proxy.vault.matcher import VaultMatcher
 
 MODEL_NOTICE = (
@@ -59,6 +61,9 @@ class BlockCache:
         self.misses += 1
         return False, None
 
+    def contains(self, key: tuple[str, int, str, str]) -> bool:
+        return key in self._data
+
     def put(self, key: tuple[str, int, str, str], value: Json) -> None:
         self._data[key] = value
         self._data.move_to_end(key)
@@ -76,8 +81,16 @@ class RequestWalker:
         cache: BlockCache,
         model_notice: bool = True,
         attribution_pattern: str | None = None,
+        detector: TextDetector | None = None,
+        stats: Counter[tuple[str, str]] | None = None,
+        digests: dict[int, str] | None = None,
     ) -> None:
         self._m = matcher
+        self._digests = digests if digests is not None else {}
+        self.encoded: dict[int, str] = {}
+        """id(output block) -> its JSON encoding, for ``encode_json`` (cached across requests)."""
+        self._detector = detector
+        self.stats: Counter[tuple[str, str]] = stats if stats is not None else Counter()
         self._engagement = engagement
         self._version = version
         self._cache = cache
@@ -231,8 +244,8 @@ class RequestWalker:
         return value
 
     def _text(self, text: str) -> str:
-        out = sanitize_text(text, self._m)
-        if post_check(out, self._m):
+        out = sanitize_text(text, self._m, self._detector, self.stats)
+        if post_check(out, self._m, self._detector):
             raise PipelineBlocked("post_check")
         return out
 
@@ -243,14 +256,105 @@ class RequestWalker:
             raise PipelineBlocked("tool_name")
         return out
 
+    def _digest(self, value: Json) -> str:
+        """sha256 of a block, computed once per request object (shared between passes)."""
+        digest = self._digests.get(id(value))
+        if digest is None:
+            # marshal format 2 has no object references, so equal JSON values always
+            # serialize identically; it is ~3x faster than json.dumps. In-memory keys only.
+            digest = hashlib.sha256(marshal.dumps(value, 2)).hexdigest()
+            self._digests[id(value)] = digest
+        return digest
+
+    def _cache_key(self, kind: str, value: Json) -> tuple[str, int, str, str]:
+        return (self._engagement, self._version, kind, self._digest(value))
+
     def _cached(self, kind: str, value: Json, fn: Any) -> Json:
-        digest = hashlib.sha256(
-            json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
-        ).hexdigest()
-        key = (self._engagement, self._version, kind, digest)
+        key = self._cache_key(kind, value)
         hit, cached = self._cache.get(key)
         if hit:
-            return cached
+            result, delta, encoded = cached
+            self.stats.update(delta)
+            self.encoded[id(result)] = encoded
+            return result
+        before = Counter(self.stats)
         result = fn(value)
-        self._cache.put(key, result)
+        encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        self._cache.put(key, (result, self.stats - before, encoded))
+        self.encoded[id(result)] = encoded
         return result
+
+
+def encode_json(value: Json, encoded: dict[int, str]) -> str:
+    """``json.dumps(value, ensure_ascii=False, separators=(",", ":"))``, reusing the
+    encodings of cached blocks instead of serializing them again."""
+    pre = encoded.get(id(value))
+    if pre is not None:
+        return pre
+    if isinstance(value, dict):
+        return (
+            "{"
+            + ",".join(
+                json.dumps(k, ensure_ascii=False) + ":" + encode_json(v, encoded)
+                for k, v in value.items()
+            )
+            + "}"
+        )
+    if isinstance(value, list):
+        return "[" + ",".join(encode_json(v, encoded) for v in value) + "]"
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+class DetectWalker(RequestWalker):
+    """Pass 1 (D-41): visit exactly the strings pass 2 sanitizes, collect detector findings.
+
+    Blocks scanned once are remembered per content hash (independent of the vault
+    version), but only after their findings were stored (``commit``).
+    """
+
+    def __init__(
+        self,
+        matcher: VaultMatcher,
+        *,
+        engagement: str,
+        version: int,
+        cache: BlockCache,
+        detector: TextDetector,
+        digests: dict[int, str],
+        attribution_pattern: str | None = None,
+    ) -> None:
+        super().__init__(matcher, engagement=engagement, version=-1, cache=cache,
+                         model_notice=False, attribution_pattern=attribution_pattern,
+                         detector=detector, digests=digests)  # fmt: skip
+        self._sanitized_version = version
+        self.findings: dict[tuple[str, str], Span] = {}
+        self._pending: list[tuple[str, int, str, str]] = []
+
+    def _text(self, text: str) -> str:
+        assert self._detector is not None  # noqa: S101 - set in __init__
+        masks = [h for h, _ in self._m.find_pseudonyms(text)] + self._m.find_allowlisted(text)
+        for span in self._detector.detect_sync(text):
+            if any(span.start < h.end and h.start < span.end for h in masks):
+                continue  # FR-S-09 / FR-S-10: pseudonyms and allowlisted values are no findings
+            value = text[span.start : span.end]
+            self.findings.setdefault((span.type, value), span)
+        return text
+
+    def _tool_name(self, name: str) -> str:
+        return self._text(name)
+
+    def _cached(self, kind: str, value: Json, fn: Any) -> Json:
+        digest = self._digest(value)
+        if self._cache.contains((self._engagement, self._sanitized_version, kind, digest)):
+            return value  # fully sanitized at this vault version: its findings are stored
+        key = (self._engagement, -1, "detect:" + kind, digest)
+        hit, _ = self._cache.get(key)
+        if not hit:
+            fn(value)
+            self._pending.append(key)
+        return value
+
+    def commit(self) -> None:
+        for key in self._pending:
+            self._cache.put(key, True)
+        self._pending.clear()

@@ -5,19 +5,34 @@ Commands not implemented yet exit with code 2 and name their milestone.
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import os
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Annotated, NoReturn
 
 import typer
 
 from confidential_proxy import __version__
-from confidential_proxy.config import Config, ConfigError, load_config, validate_engagement_name
+from confidential_proxy.audit import VaultLogFilter
+from confidential_proxy.config import (
+    Config,
+    ConfigError,
+    EntityType,
+    load_config,
+    validate_engagement_name,
+)
+from confidential_proxy.detectors.regex import RegexDetector
 from confidential_proxy.engagement import PASSPHRASE_ENV, Engagements
+from confidential_proxy.sanitize.pipeline import build_regex_detector
+from confidential_proxy.sanitize.spans import merge_spans
+from confidential_proxy.sanitize.text import find_spans
+from confidential_proxy.seeding import ENTITY_TYPES, SeedFileError, auto_type, parse_seed_file
 from confidential_proxy.vault.keys import VaultKeyError
-from confidential_proxy.vault.store import Vault
+from confidential_proxy.vault.matcher import VaultMatcher
+from confidential_proxy.vault.store import Entry, Vault, VaultError
 
 EXIT_CONFIG_ERROR = 1
 EXIT_NOT_IMPLEMENTED = 2
@@ -102,6 +117,9 @@ def serve(config: ConfigOpt = None) -> None:
     engagements = Engagements(cfg)
     if cfg.vault.unlock == "startup":
         engagements = Engagements(cfg, passphrases=_startup_passphrases(engagements))
+    log_filter = VaultLogFilter(engagements.matchers)  # FR-A-02
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(log_filter)
     uvicorn.run(
         create_app(cfg, engagements=engagements),
         host=cfg.listen.host,
@@ -111,6 +129,7 @@ def serve(config: ConfigOpt = None) -> None:
         access_log=False,
         server_header=False,
         proxy_headers=False,
+        log_config=None,  # uvicorn logs go through the filtered root handler
     )
 
 
@@ -181,26 +200,138 @@ def engagement_destroy(
     typer.echo(f"destroyed engagement {name}")
 
 
+EXPORT_PASSPHRASE_ENV = "CPROXY_EXPORT_PASSPHRASE"  # noqa: S105 - env var name
+
+
+def _open_vault(cfg: Config, name: str) -> tuple[Engagements, Vault]:
+    engagements = Engagements(cfg)
+    try:
+        exists = engagements.exists(name)
+    except ValueError as exc:
+        typer.echo(f"cproxy: {exc}", err=True)
+        raise typer.Exit(EXIT_USAGE) from None
+    if not exists:
+        typer.echo(f"cproxy: engagement {name} not found", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    path = engagements.path(name)
+    passphrase = None
+    if Vault.key_source(path) == "passphrase":
+        passphrase = os.environ.get(PASSPHRASE_ENV) or typer.prompt(
+            f"Passphrase for engagement {name}", hide_input=True
+        )
+    try:
+        return engagements, Vault.open(path, passphrase=passphrase)
+    except VaultKeyError as exc:
+        typer.echo(f"cproxy: {exc}", err=True)
+        raise typer.Exit(EXIT_USAGE) from None
+
+
+def _detector(
+    cfg: Config, engagements: Engagements, name: str, vault: Vault
+) -> RegexDetector | None:
+    matcher = VaultMatcher(vault.entries())
+    return build_regex_detector(cfg, engagements.overrides(name), matcher, vault.pseudonyms)
+
+
+def _export_passphrase(confirm: bool) -> str:
+    env = os.environ.get(EXPORT_PASSPHRASE_ENV)
+    if env:
+        return env
+    value: str = typer.prompt("Export passphrase", hide_input=True, confirmation_prompt=confirm)
+    if confirm and len(value) < 12:
+        typer.echo("cproxy: passphrase must be at least 12 characters", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    return value
+
+
 @engagement_app.command("export")
-def engagement_export(name: NameArg) -> None:
-    """Export an engagement vault (encrypted)."""
-    _not_implemented("M3")
+def engagement_export(
+    name: NameArg,
+    file: Annotated[Path, typer.Argument(help="Output file (must not exist).")],
+    config: ConfigOpt = None,
+) -> None:
+    """Export an engagement vault, encrypted with its own passphrase (FR-V-11)."""
+    _, vault = _open_vault(_load(config), name)
+    try:
+        vault.export(file, passphrase=_export_passphrase(confirm=True))
+    except VaultError as exc:
+        typer.echo(f"cproxy: {exc}", err=True)
+        raise typer.Exit(EXIT_USAGE) from None
+    typer.echo(f"exported engagement {name} to {file}")
 
 
 @engagement_app.command("import")
-def engagement_import(name: NameArg) -> None:
-    """Import an engagement vault (encrypted)."""
-    _not_implemented("M3")
+def engagement_import(
+    name: NameArg,
+    file: Annotated[Path, typer.Argument(help="File written by `engagement export`.")],
+    config: ConfigOpt = None,
+    passphrase: Annotated[
+        bool, typer.Option("--passphrase", help="Protect with a passphrase, not the OS keyring.")
+    ] = False,
+) -> None:
+    """Import an exported vault as a new engagement (FR-V-11)."""
+    cfg = _load(config)
+    engagements = Engagements(cfg)
+    try:
+        validate_engagement_name(name)
+    except ValueError as exc:
+        typer.echo(f"cproxy: {exc}", err=True)
+        raise typer.Exit(EXIT_USAGE) from None
+    if engagements.exists(name):
+        typer.echo(f"cproxy: engagement {name} already exists", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    secret = _new_passphrase() if passphrase else None
+    try:
+        vault = Vault.import_file(
+            file, engagements.path(name), name=name,
+            import_passphrase=_export_passphrase(confirm=False), passphrase=secret,
+        )  # fmt: skip
+    except (VaultError, VaultKeyError) as exc:
+        typer.echo(f"cproxy: {exc}", err=True)
+        raise typer.Exit(EXIT_USAGE) from None
+    typer.echo(f"imported engagement {name} ({len(vault.entries())} entries)")
+
+
+def _add(vault: Vault, etype: EntityType, value: str) -> tuple[Entry, bool] | None:
+    before = vault.version
+    try:
+        entry = vault.add(etype, value, source="seed")
+    except ValueError as exc:
+        typer.echo(f"cproxy: {exc}", err=True)
+        return None
+    except VaultError as exc:
+        typer.echo(f"cproxy: {type(exc).__name__}: {exc}", err=True)
+        return None
+    return entry, vault.version != before
 
 
 @seed_app.command("add")
 def seed_add(
     name: NameArg,
     value: Annotated[str, typer.Argument(help="The real value.")],
-    type_: Annotated[str, typer.Option("--type", help="Entity type.")],
+    type_: Annotated[
+        str | None, typer.Option("--type", help="Entity type (default: detect).")
+    ] = None,
+    config: ConfigOpt = None,
 ) -> None:
-    """Add a known value."""
-    _not_implemented("M3")
+    """Add a known value; prints its pseudonym, never the value."""
+    cfg = _load(config)
+    engagements, vault = _open_vault(cfg, name)
+    etype = _entity_type(type_) or auto_type(value, _detector(cfg, engagements, name, vault))
+    result = _add(vault, etype, value)
+    if result is None:
+        raise typer.Exit(EXIT_USAGE)
+    entry, created = result
+    typer.echo(f"{entry.type}\t{entry.pseudonym}\t{'new' if created else 'existing'}")
+
+
+def _entity_type(value: str | None) -> EntityType | None:
+    if value is None:
+        return None
+    if value not in ENTITY_TYPES:
+        typer.echo(f"cproxy: unknown type; one of: {', '.join(sorted(ENTITY_TYPES))}", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    return value  # type: ignore[return-value]
 
 
 @seed_app.command("import")
@@ -208,32 +339,109 @@ def seed_import(
     name: NameArg,
     file: Annotated[Path | None, typer.Argument(help="YAML/CSV/TXT scope file.")] = None,
     source: Annotated[str | None, typer.Option("--source", help="Seed-source plugin.")] = None,
+    config: ConfigOpt = None,
 ) -> None:
-    """Import values from a scope file or a seed-source plugin."""
-    _not_implemented("M3 (file) / M6 (--source)")
+    """Import values from a scope file (TXT, CSV or YAML)."""
+    if source is not None or file is None:
+        _not_implemented("M6 (--source plugins)")
+    cfg = _load(config)
+    try:
+        items = parse_seed_file(file)
+    except (OSError, SeedFileError) as exc:
+        typer.echo(f"cproxy: {file}: {exc}", err=True)
+        raise typer.Exit(EXIT_USAGE) from None
+    engagements, vault = _open_vault(cfg, name)
+    detector = _detector(cfg, engagements, name, vault)
+    counts: Counter[str] = Counter()
+    failed = 0
+    for etype, value in items:
+        result = _add(vault, etype or auto_type(value, detector), value)
+        if result is None:
+            failed += 1
+            continue
+        entry, created = result
+        counts[f"{entry.type}{'' if created else ' (existing)'}"] += 1
+    for key, n in sorted(counts.items()):
+        typer.echo(f"{n}\t{key}")
+    if failed:
+        typer.echo(f"cproxy: {failed} value(s) rejected", err=True)
+        raise typer.Exit(EXIT_USAGE)
 
 
 @vault_app.command("list")
 def vault_list(
     name: NameArg,
-    new: Annotated[bool, typer.Option("--new", help="Only entries not yet reviewed.")] = False,
+    new: Annotated[bool, typer.Option("--new", help="Only entries added by detectors.")] = False,
     type_: Annotated[str | None, typer.Option("--type", help="Filter by type.")] = None,
     reveal: Annotated[bool, typer.Option("--reveal", help="Show real values.")] = False,
+    config: ConfigOpt = None,
 ) -> None:
-    """Show vault entries."""
-    _not_implemented("M3")
+    """Show vault entries; real values only with --reveal."""
+    _, vault = _open_vault(_load(config), name)
+    wanted = _entity_type(type_)
+    for e in vault.entries():
+        if (new and not e.source.startswith("detector:")) or (wanted and e.type != wanted):
+            continue
+        created = dt.datetime.fromtimestamp(e.created_at, dt.UTC).strftime("%Y-%m-%d %H:%M")
+        row = [e.pseudonym, e.type, e.source, e.status, created]
+        if reveal:
+            row.append(e.real.reveal())
+        typer.echo("\t".join(row))
 
 
 @app.command()
-def allow(name: NameArg, value: Annotated[str, typer.Argument(help="Value to allowlist.")]) -> None:
-    """Allowlist a false positive."""
-    _not_implemented("M3")
+def allow(
+    name: NameArg,
+    value: Annotated[str, typer.Argument(help="Value to allowlist.")],
+    type_: Annotated[
+        str | None, typer.Option("--type", help="Entity type (default: detect).")
+    ] = None,
+    config: ConfigOpt = None,
+) -> None:
+    """Allowlist a false positive: it is never replaced again (FR-S-10)."""
+    cfg = _load(config)
+    engagements, vault = _open_vault(cfg, name)
+    etype = _entity_type(type_) or auto_type(value, _detector(cfg, engagements, name, vault))
+    try:
+        entry = vault.allowlist(etype, value)
+    except (ValueError, VaultError) as exc:
+        typer.echo(f"cproxy: {exc}", err=True)
+        raise typer.Exit(EXIT_USAGE) from None
+    typer.echo(f"allowlisted {entry.type} {entry.pseudonym}")
 
 
 @app.command()
-def scan(name: NameArg, file: Annotated[Path, typer.Argument(help="File to scan.")]) -> None:
-    """Offline dry run: print what would be replaced."""
-    _not_implemented("M3")
+def scan(
+    name: NameArg,
+    file: Annotated[Path, typer.Argument(help="File to scan.")],
+    reveal: Annotated[bool, typer.Option("--reveal", help="Show real values.")] = False,
+    config: ConfigOpt = None,
+) -> None:
+    """Offline dry run: show what would be replaced. No network, no vault writes."""
+    cfg = _load(config)
+    engagements, vault = _open_vault(cfg, name)
+    matcher = VaultMatcher(vault.entries())
+    detector = build_regex_detector(cfg, engagements.overrides(name), matcher, vault.pseudonyms)
+    try:
+        text = file.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        typer.echo(f"cproxy: {file}: {exc.strerror}", err=True)
+        raise typer.Exit(EXIT_USAGE) from None
+    spans, unmapped = find_spans(text, matcher, detector)
+    existing = new = 0
+    for s in merge_spans(spans + unmapped):
+        line = text.count("\n", 0, s.start) + 1
+        col = s.start - (text.rfind("\n", 0, s.start) + 1) + 1
+        entry = s.ref if isinstance(s.ref, Entry) else None
+        if entry is None:
+            new += 1
+        else:
+            existing += 1
+        row = [f"{line}:{col}", s.type, entry.pseudonym if entry else "(new)", s.detector]
+        if reveal:
+            row.append(text[s.start : s.end])
+        typer.echo("\t".join(row))
+    typer.echo(f"{existing + new} findings ({existing} in vault, {new} new)")
 
 
 @app.command()

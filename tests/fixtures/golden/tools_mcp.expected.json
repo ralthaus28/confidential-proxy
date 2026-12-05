@@ -1,0 +1,105 @@
+{
+  "model": "claude-x",
+  "max_tokens": 1000,
+  "system": [
+    {
+      "type": "text",
+      "text": "x-anthropic-billing-header: cc_version=2.1.337.abc; cc_entrypoint=cli; cch=00000;"
+    },
+    {
+      "type": "text",
+      "text": "Note from confidential-proxy: identifiers in this conversation (hosts, IP addresses, domains, user accounts, organisations, people, secrets) are consistent pseudonyms, for example h0007.org03.invalid, 240.0.7.5, ORG03\\user0012 or SECRET-0005. They are translated back to real values locally. Reproduce them exactly as written, including in commands, file paths and tool calls; do not alter their spelling, expand them or guess the real values."
+    }
+  ],
+  "tools": [
+    {
+      "name": "Bash",
+      "description": "Run a shell command",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    {
+      "name": "mcp__org01-reptor__add_finding",
+      "description": "Add a finding to the ORG-01 report",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "affected_host": {
+            "type": "string",
+            "default": "h0003.org01.invalid"
+          }
+        }
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "enumerate the share"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_01",
+          "name": "Bash",
+          "input": {
+            "command": "nxc smb 240.0.1.20 -u user0001 -p 'SECRET-0001'"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_01",
+          "content": "SMB  240.0.1.20  445  H0002  [+] ORG02\\user0001:SECRET-0001 (Pwn3d!)\nSMB  240.0.1.21  445  H0004  [*] Windows Server 2022 (name:H0004) (domain:org01.invalid)"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_02",
+          "name": "mcp__org01-reptor__add_finding",
+          "input": {
+            "affected_host": "h0004.org01.invalid",
+            "title": "SMB signing disabled"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_02",
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"id\": \"f-17\", \"project\": \"ORG-01\"}"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "tool_choice": {
+    "type": "auto"
+  }
+}

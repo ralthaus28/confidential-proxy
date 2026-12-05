@@ -240,6 +240,15 @@ class AllowlistConfig(_Strict):
 class AuditConfig(_Strict):
     capture_sanitized_bodies: bool = True
     retention_days: int = Field(default=30, ge=0)
+    dir: Path | None = None
+    """Audit/capture root; default $XDG_STATE_HOME/confidential-proxy (D-41)."""
+
+
+class EngagementOverrides(_Strict):
+    """FR-C-02: ``<data_dir>/<engagement>/engagement.yaml``."""
+
+    allowlist: AllowlistConfig = Field(default_factory=AllowlistConfig)
+    extra_patterns: list[RegexPatternConfig] = Field(default_factory=list)
 
 
 class VaultConfig(_Strict):
@@ -308,6 +317,11 @@ class Config(BaseSettings):
         # YAML content arrives as init kwargs; env vars override it (D-20).
         # No .env or secrets-dir sources: config comes from exactly two places.
         return (env_settings, init_settings)
+
+
+def default_state_dir() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(base) / APP_DIR_NAME
 
 
 def default_data_dir() -> Path:

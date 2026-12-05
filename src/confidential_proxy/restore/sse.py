@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from confidential_proxy.restore.json import THINKING_TYPES, restore_value
-from confidential_proxy.restore.text import StreamingTextRestorer
+from confidential_proxy.restore.text import StreamingTextRestorer, unknown_pseudonyms
 from confidential_proxy.vault.matcher import VaultMatcher
 
 log = logging.getLogger(__name__)
@@ -110,6 +110,9 @@ class SseRestorer:
         self._m = matcher
         self._text: dict[int, StreamingTextRestorer] = {}
         self._json: dict[int, list[str]] = {}
+        self._seen: dict[int, list[str]] = {}
+        self.unknown: list[str] = []
+        """FR-R-07: pseudonym-shaped tokens not issued by the vault, per stream."""
 
     def process(self, event: SseEvent) -> list[bytes]:
         if not event.data:
@@ -150,6 +153,7 @@ class SseRestorer:
         dtype = delta.get("type")
         if dtype == "text_delta" and index in self._text and isinstance(delta.get("text"), str):
             out = self._text[index].feed(delta["text"])
+            self._seen.setdefault(index, []).append(out)
             if not out:
                 return []
             return [encode_event(event.event, {**data, "delta": {**delta, "text": out}})]
@@ -168,6 +172,7 @@ class SseRestorer:
         delta_name = "content_block_delta" if name else None
         if index in self._text:
             rest = self._text.pop(index).flush()
+            self.unknown += unknown_pseudonyms("".join(self._seen.pop(index, [])) + rest, self._m)
             if rest:
                 out.append(encode_event(delta_name, {
                     "type": "content_block_delta", "index": index,
@@ -176,6 +181,7 @@ class SseRestorer:
         if index in self._json:
             raw = "".join(self._json.pop(index))
             try:
+                self.unknown += unknown_pseudonyms(raw, self._m)
                 parsed = json.loads(raw) if raw.strip() else {}
                 partial = json.dumps(restore_value(parsed, self._m), ensure_ascii=False)
             except ValueError:

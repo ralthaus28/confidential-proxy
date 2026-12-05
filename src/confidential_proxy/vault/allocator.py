@@ -40,6 +40,9 @@ GENERIC_LABELS = frozenset(
         "autodiscover", "localhost", "gw", "gateway", "router", "fw", "proxy", "cdn",
         "static", "assets", "img", "files", "docs", "wiki", "git", "login", "auth", "sso",
         "admin", "corp", "internal", "local", "lan", "ad", "dc", "srv", "server", "host",
+        "build", "ci", "backup", "backups", "db", "sql", "share", "shares", "print", "printer",
+        "monitor", "monitoring", "log", "logs", "nas", "storage", "data", "file", "fs", "mx",
+        "time", "ntp", "ldap", "kdc", "pki", "ca", "crl", "ocsp", "jump", "bastion", "repo",
     }
 )  # fmt: skip
 

@@ -1,0 +1,29 @@
+{
+  "model": "claude-x",
+  "max_tokens": 1000,
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "image",
+          "source": {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+          }
+        },
+        {
+          "type": "text",
+          "text": "Screenshot of https://h0005.org01.invalid/admin"
+        }
+      ]
+    }
+  ],
+  "system": [
+    {
+      "type": "text",
+      "text": "Note from confidential-proxy: identifiers in this conversation (hosts, IP addresses, domains, user accounts, organisations, people, secrets) are consistent pseudonyms, for example h0007.org03.invalid, 240.0.7.5, ORG03\\user0012 or SECRET-0005. They are translated back to real values locally. Reproduce them exactly as written, including in commands, file paths and tool calls; do not alter their spelling, expand them or guess the real values."
+    }
+  ]
+}

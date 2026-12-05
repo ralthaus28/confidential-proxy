@@ -21,6 +21,7 @@ defaults apply. Unknown keys and invalid values make `cproxy serve` refuse to st
 |---|---|
 | `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Outbound proxy for the upstream connection (FR-P-17). |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR` | Custom CA bundle for the upstream connection. TLS verification cannot be turned off. |
+| `CPROXY_EXPORT_PASSPHRASE` | Passphrase for `cproxy engagement export/import` files (prompted if unset). |
 | `CPROXY_VAULT_PASSPHRASE` | Passphrase for passphrase-protected vaults (`engagement create --passphrase`, or keyring fallback). Without it, `cproxy serve` prompts at startup when stdin is a terminal; with `vault.unlock: lazy` it is required. |
 
 ## Header policy
@@ -53,7 +54,7 @@ carries `x-cp-request-id` for correlation with the proxy log.
 | `policies.model_notice` | `true` | Append the constant pseudonym notice as the last system block (FR-S-13). |
 | `policies.forward_hint_headers` | `false` | Forward `x-claude-code-*` headers (FR-P-09). |
 | `policies.attribution_pattern` | `^x-anthropic-billing-header:` | Regex; a first system block whose text matches is forwarded byte-identical (FR-S-04). `null` sanitizes it like any other block. |
-| `detectors.regex.enabled` | `true` | Regex detector (FR-D-03). |
+| `detectors.regex.enabled` | `true` | Regex detector (FR-D-03): IPv4/IPv6/CIDR, MAC, domains and hosts (D-37), e-mail/UPN, `DOMAIN\user`, password assignments, CLI credentials (D-40), JWT/PEM/cloud keys, hashes by context (D-38). New findings are stored in the vault automatically (D-03). |
 | `detectors.regex.extra_patterns` | `[]` | List of `{pattern, type, name?}` (FR-D-04). `type` is one of the pseudonym types below. |
 | `detectors.ner.enabled` | `false` | NER detector; needs the `[ner]` extra (D-19). |
 | `detectors.ner.backend` | `gliner` | `gliner` or `presidio`. |
@@ -72,10 +73,11 @@ carries `x-cp-request-id` for correlation with the proxy log.
 | `pseudonyms.domain_suffix` | `invalid` | Suffix for pseudo domains (D-10). |
 | `pseudonyms.alias_short_hostnames` | `true` | Register short-hostname and NetBIOS aliases (D-18). |
 | `pseudonyms.restore` | `{}` | Per-type restore flag, e.g. `{secret: false}`. Unlisted types restore (FR-V-10). |
-| `allowlist.values` | `[]` | Exact values never replaced (FR-C-04). |
-| `allowlist.patterns` | `[]` | Regular expressions never replaced. |
+| `allowlist.values` | `[]` | Exact values never replaced (FR-C-04), case-insensitive. Added to the built-in list (Anthropic and RFC example hosts, `localhost`, well-known public domains, loopback/link-local/multicast/netmask IPs, public resolvers, empty LM/NT hashes, CVE/CWE ids). |
+| `allowlist.patterns` | `[]` | Regular expressions (full match) never replaced. |
 | `audit.capture_sanitized_bodies` | `true` | Store sanitized bodies as sent upstream (FR-A-03). |
-| `audit.retention_days` | `30` | Retention for captures and audit files. |
+| `audit.retention_days` | `30` | Retention for captures and audit files (pruned at start-up and hourly). |
+| `audit.dir` | `$XDG_STATE_HOME/confidential-proxy` | `<engagement>/audit/YYYY-MM-DD.jsonl`, `<engagement>/captures/YYYY-MM-DD/<request-id>.json.gz`; requests without a valid engagement go to `_proxy/`. Files 0600, directories 0700. Records contain pseudonyms, types, counts and timings, never real values (FR-A-01). |
 | `vault.unlock` | `startup` | `startup` or `lazy`: when vault keys are unlocked (FR-E-04). A locked vault rejects its requests with `503`. |
 | `vault.data_dir` | `$XDG_DATA_HOME/confidential-proxy` | Engagement directories (`<data_dir>/<engagement>/vault.db`, mode 0700/0600). |
 
@@ -85,6 +87,19 @@ created and cannot change afterwards (D-36). `pseudonyms.restore` applies at run
 
 Pseudonym types: `ipv4`, `ipv4_cidr`, `ipv6`, `domain`, `hostname`, `url`, `email`, `upn`,
 `ad_account`, `username`, `org`, `person`, `mac`, `secret`, `hash`, `blob`, `generic`.
+
+## Per-engagement overrides (FR-C-02)
+
+`<vault.data_dir>/<engagement>/engagement.yaml` adds to the global settings and is reloaded
+when it changes. An invalid file blocks that engagement's requests (fail closed).
+
+```yaml
+allowlist:
+  values: [build.acme.local]
+  patterns: ['.*\.cdn\.acme\.com']
+extra_patterns:
+  - { pattern: 'ACME-\d{6}', type: generic, name: ticket ids }
+```
 
 ## Example
 
