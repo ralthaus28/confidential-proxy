@@ -4,7 +4,7 @@
 |---|---|
 | Document | Software Requirements Specification (SRS) |
 | Version | 0.1 (draft for implementation start) |
-| Status | Decisions D-01 to D-06 and D-19 to D-26 fixed; D-07 to D-18 have proposed defaults (see section 12) |
+| Status | Decisions D-01 to D-32 fixed (see section 12) |
 | Audience | Maintainers, contributors, Claude Code sessions working on this repo |
 
 Keywords **MUST**, **MUST NOT**, **SHOULD**, **MAY** follow RFC 2119.
@@ -457,12 +457,18 @@ Command name `cproxy` (D-16). Minimum set:
 | D-20 | Config keys added beyond the original example: `listen.shared_secret`, `passthrough_paths`, `log_level`, `vault.unlock`. Env vars `CPROXY_<KEY>` with `__` for nesting (`CPROXY_UPSTREAM__BASE_URL`), lists/maps as JSON. Precedence: env > YAML > defaults. No `.env` file. Missing default config file ⇒ defaults; missing `--config` file ⇒ refuse start | FR-C-01, FR-C-06, FR-P-05, FR-A-05 and FR-E-04 need these keys. |
 | D-21 | `upstream.base_url` must be `https`; plain `http` only to a loopback host. No credentials/query/fragment | FR-P-17 (TLS on) while allowing the mock upstream (T-04). |
 | D-22 | Config errors never contain input values or user-supplied key names. Only known field names, list indices and placeholders (`<key>`) are shown, plus a "did you mean" hint chosen from valid field names. Unknown config keys are errors | FR-A-02, FR-C-01. A typo in a config could otherwise echo a real value into the terminal. |
-| D-23 | M1 "transparent pass-through" vs golden rule 1: content endpoints go through a `Sanitizer` seam. M1's only implementation is an identity pass-through enabled solely by env `CPROXY_UNSAFE_PASSTHROUGH=1` (exact value, logged as a warning). Without it, `/v1/messages` and `count_tokens` answer `503 api_error` and nothing is sent. M2 plugs in the real pipeline; the flag is removed in M3 | Keeps "no code path forwards an unsanitized body" true by default while allowing the M1 exit test with synthetic data. |
+| D-23 | *(Amended by D-31.)* M1 "transparent pass-through" vs golden rule 1: content endpoints go through a `Sanitizer` seam. M1's only implementation is an identity pass-through enabled solely by env `CPROXY_UNSAFE_PASSTHROUGH=1` (exact value, logged as a warning). Without it, `/v1/messages` and `count_tokens` answer `503 api_error` and nothing is sent. M2 plugs in the real pipeline; the flag is removed in M3 | Keeps "no code path forwards an unsanitized body" true by default while allowing the M1 exit test with synthetic data. |
 | D-24 | Request headers forwarded upstream (allow-list): `anthropic-*`, `authorization`, `x-api-key`, `content-type`, `accept`, `user-agent`, `x-app`, `x-stainless-*`, `x-client-request-id`, plus config `upstream.extra_request_headers`. Others are dropped and their **names** logged once. Header values are never allow-listed (FR-P-06) | Headers travel upstream and can carry data (e.g. custom headers); deny by default. |
 | D-25 | Response headers: forward all except hop-by-hop, `content-length`, `content-encoding`, `date`, `server`. Add `x-cp-request-id` | Response headers go only to the local client. The body is decoded and may change size from M2. |
 | D-26 | `count_tokens: reject` answers `404 not_found_error` locally. Undecodable or non-object JSON bodies answer `422` (FR-S-12). Upstream connect failure `502`, upstream timeout `504`, mid-stream upstream failure ⇒ SSE `error` event and stream end (NFR-08) | 404 mirrors a provider without the endpoint; Claude Code's fallback on it is still to be verified (Q-04). |
+| D-27 | **Case shape.** For case-insensitive types the vault keys on the normalized value. An all-uppercase occurrence gets the all-uppercase pseudonym and restores to the all-uppercase canonical real value; every other occurrence uses lowercase. Round trips (FR-R-06, T-02) are byte-exact for lowercase, uppercase and canonical spellings; mixed-case spellings (e.g. `DC01.acme.local`) restore to the canonical form, and the property tests state this exception | Resolves the conflict between FR-R-03 (case-insensitive restore) and FR-R-06/T-02 (byte-exact round trip) without one vault entry per spelling. |
+| D-28 | **Tool names** (`tools[].name`, `tool_use.name`, `tool_choice.name`) are sanitized with a name-safe form of the pseudonym (characters outside `[A-Za-z0-9_-]` become `_`, e.g. `org03_invalid`), tracked in the vault and restored in `tool_use.name` | Tool names must match `^[a-zA-Z0-9_-]{1,64}$`; customer names in MCP server names must not leak. |
+| D-29 | **Structural-key exemptions are positional**, not by key name: `type`, `id`, `tool_use_id`, `media_type`, `signature`, `cache_control`, `model`, `role`, `stop_reason` and similar are exempt only at message/block level. Inside `tool_use.input`, `tool_result` content, tool `input_schema` and `metadata` every string is sanitized | A key named `id` inside tool input can hold a real hostname; FR-S-02 read literally would let it through. Stricter than FR-S-02, never looser. |
+| D-30 | `cproxy engagement create/list/destroy` are delivered in M2 (seeding stays in M3). D-07 as proposed: random per-engagement data key in the OS keyring; without a keyring, a passphrase (`CPROXY_VAULT_PASSPHRASE` or prompt) unlocks it via scrypt. Thinking blocks pass untouched until M6. The model notice (FR-S-13, Q-01) is the last system block, constant, without `cache_control`. New vault entries may re-sanitize earlier history (cache miss accepted) | The vault needs engagements; correctness over prompt-cache hits. |
+| D-31 | `CPROXY_UNSAFE_PASSTHROUGH` is removed in M2 when the real sanitizer lands (earlier than D-23 planned) | No code path that forwards unsanitized bodies once the pipeline exists. |
+| D-32 | D-07 to D-18 are fixed as proposed in 12.2 | Confirmed at the start of M2. |
 
-### 12.2 Open, with proposed defaults (change before or during M0 if needed)
+### 12.2 Formerly open, now fixed as proposed (D-32)
 
 | ID | Question | Proposed default |
 |---|---|---|
@@ -483,7 +489,7 @@ Command name `cproxy` (D-16). Minimum set:
 
 | ID | Question | Milestone |
 |---|---|---|
-| Q-01 | FR-S-13 appends the model notice after the system block that carries Claude Code's last `cache_control` marker. Confirm this is acceptable for FR-P-14 ("keep block form") and prompt-cache stability, or place the notice before that marker. | M2/M3 |
+| Q-01 | *Resolved by D-30.* FR-S-13 appends the model notice after the system block that carries Claude Code's last `cache_control` marker. | M2/M3 |
 | Q-02 | FR-S-05 keeps thinking-block hashes in memory. After a restart, every historic thinking block is scanned detect-only and dropped on any finding. Persist the hashes in the vault DB like FR-D-13? | M6 |
 | Q-03 | FR-D-05 names `location` as an NER type, but section 6.3.1 has no `location` pseudonym type. Map to `generic`, or add `location`? | M4 |
 | Q-04 | Claude Code behaviour assumed by FR-P-02 (`count_tokens` reject ⇒ estimate), FR-S-05 (missing thinking tolerated) and the versions in NFR-09/section 10 must be verified against a real Claude Code. | M1/M6 |
