@@ -166,6 +166,8 @@ class PoliciesConfig(_Strict):
     count_tokens: Literal["sanitize", "reject"] = "sanitize"
     model_notice: bool = True
     forward_hint_headers: bool = False
+    attribution_pattern: Regex | None = r"^x-anthropic-billing-header:"
+    """FR-S-04: first system block kept byte-identical if its text matches; null = sanitize."""
 
 
 class RegexPatternConfig(_Strict):
@@ -243,6 +245,8 @@ class AuditConfig(_Strict):
 class VaultConfig(_Strict):
     unlock: Literal["startup", "lazy"] = "startup"
     """FR-E-04: unlock vault keys at proxy start or on first use."""
+    data_dir: Path | None = None
+    """FR-V-01: engagements live in <data_dir>/<engagement>/ (default: XDG data home)."""
 
 
 class Config(BaseSettings):
@@ -304,6 +308,11 @@ class Config(BaseSettings):
         # YAML content arrives as init kwargs; env vars override it (D-20).
         # No .env or secrets-dir sources: config comes from exactly two places.
         return (env_settings, init_settings)
+
+
+def default_data_dir() -> Path:
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / APP_DIR_NAME
 
 
 def default_config_path() -> Path:

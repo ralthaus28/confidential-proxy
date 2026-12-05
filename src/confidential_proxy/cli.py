@@ -1,22 +1,27 @@
 """``cproxy`` command-line interface (section 6.9, D-16).
 
-M0 provides the full command tree. Only ``serve`` is functional; the other
-commands exit with code 2 until their milestone lands.
+Commands not implemented yet exit with code 2 and name their milestone.
 """
 
 from __future__ import annotations
 
 import logging
+import os
+import sys
 from pathlib import Path
 from typing import Annotated, NoReturn
 
 import typer
 
 from confidential_proxy import __version__
-from confidential_proxy.config import ConfigError, load_config
+from confidential_proxy.config import Config, ConfigError, load_config, validate_engagement_name
+from confidential_proxy.engagement import PASSPHRASE_ENV, Engagements
+from confidential_proxy.vault.keys import VaultKeyError
+from confidential_proxy.vault.store import Vault
 
 EXIT_CONFIG_ERROR = 1
 EXIT_NOT_IMPLEMENTED = 2
+EXIT_USAGE = 3
 
 app = typer.Typer(
     name="cproxy",
@@ -60,14 +65,29 @@ def _root(
     pass
 
 
-@app.command()
-def serve(config: ConfigOpt = None) -> None:
-    """Start the proxy."""
+def _load(config: Path | None) -> Config:
     try:
-        cfg = load_config(config)
+        return load_config(config)
     except ConfigError as exc:
         typer.echo(f"cproxy: {exc}", err=True)
         raise typer.Exit(EXIT_CONFIG_ERROR) from None
+
+
+def _startup_passphrases(engagements: Engagements) -> dict[str, str]:
+    """Prompt once per passphrase-protected engagement when no env passphrase is set."""
+    if os.environ.get(PASSPHRASE_ENV) or not sys.stdin.isatty():
+        return {}
+    out = {}
+    for name in engagements.names():
+        if Vault.key_source(engagements.path(name)) == "passphrase":
+            out[name] = typer.prompt(f"Passphrase for engagement {name}", hide_input=True)
+    return out
+
+
+@app.command()
+def serve(config: ConfigOpt = None) -> None:
+    """Start the proxy."""
+    cfg = _load(config)
 
     import uvicorn
 
@@ -79,8 +99,11 @@ def serve(config: ConfigOpt = None) -> None:
     # httpx logs every request URL incl. query string at INFO; we log our own summary.
     for noisy in ("httpx", "httpcore"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    engagements = Engagements(cfg)
+    if cfg.vault.unlock == "startup":
+        engagements = Engagements(cfg, passphrases=_startup_passphrases(engagements))
     uvicorn.run(
-        create_app(cfg),
+        create_app(cfg, engagements=engagements),
         host=cfg.listen.host,
         port=cfg.listen.port,
         log_level=cfg.log_level.lower(),
@@ -92,33 +115,82 @@ def serve(config: ConfigOpt = None) -> None:
 
 
 @engagement_app.command("create")
-def engagement_create(name: NameArg) -> None:
-    """Create an engagement and its vault."""
-    _not_implemented("M2")
+def engagement_create(
+    name: NameArg,
+    config: ConfigOpt = None,
+    passphrase: Annotated[
+        bool,
+        typer.Option("--passphrase", help="Protect with a passphrase instead of the OS keyring."),
+    ] = False,
+) -> None:
+    """Create an engagement and its vault (D-07: OS keyring, passphrase fallback)."""
+    cfg = _load(config)
+    try:
+        validate_engagement_name(name)
+    except ValueError as exc:
+        typer.echo(f"cproxy: {exc}", err=True)
+        raise typer.Exit(EXIT_USAGE) from None
+    engagements = Engagements(cfg)
+    if engagements.exists(name):
+        typer.echo(f"cproxy: engagement {name} already exists", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    secret = _new_passphrase() if passphrase else None
+    try:
+        vault = engagements.create(name, passphrase=secret)
+    except VaultKeyError as exc:
+        typer.echo(f"cproxy: {exc}; falling back to a passphrase", err=True)
+        vault = engagements.create(name, passphrase=_new_passphrase())
+    source = Vault.key_source(vault.path)
+    vault.close()
+    typer.echo(f"created engagement {name} ({source}) at {vault.path.parent}")
+
+
+def _new_passphrase() -> str:
+    env = os.environ.get(PASSPHRASE_ENV)
+    if env:
+        return env
+    value: str = typer.prompt("New vault passphrase", hide_input=True, confirmation_prompt=True)
+    if len(value) < 12:
+        typer.echo("cproxy: passphrase must be at least 12 characters", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    return value
 
 
 @engagement_app.command("list")
-def engagement_list() -> None:
+def engagement_list(config: ConfigOpt = None) -> None:
     """List engagements."""
-    _not_implemented("M2")
+    engagements = Engagements(_load(config))
+    for name in engagements.names():
+        typer.echo(f"{name}\t{Vault.key_source(engagements.path(name))}")
 
 
 @engagement_app.command("destroy")
-def engagement_destroy(name: NameArg) -> None:
-    """Securely delete an engagement and its vault."""
-    _not_implemented("M2")
+def engagement_destroy(
+    name: NameArg,
+    config: ConfigOpt = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Securely delete an engagement, its vault and its keyring entry (FR-V-11)."""
+    engagements = Engagements(_load(config))
+    if not engagements.exists(name):
+        typer.echo(f"cproxy: engagement {name} not found", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    if not yes and not typer.confirm(f"Permanently destroy engagement {name}?"):
+        raise typer.Exit(EXIT_USAGE)
+    engagements.destroy(name)
+    typer.echo(f"destroyed engagement {name}")
 
 
 @engagement_app.command("export")
 def engagement_export(name: NameArg) -> None:
     """Export an engagement vault (encrypted)."""
-    _not_implemented("M2")
+    _not_implemented("M3")
 
 
 @engagement_app.command("import")
 def engagement_import(name: NameArg) -> None:
     """Import an engagement vault (encrypted)."""
-    _not_implemented("M2")
+    _not_implemented("M3")
 
 
 @seed_app.command("add")

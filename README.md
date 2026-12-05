@@ -6,10 +6,11 @@ customer names, secrets) with stable, type-preserving pseudonyms. Inbound, it re
 them. Claude Code and your local tools (MCP servers, shell) work with real values. The
 model provider sees only pseudonyms.
 
-> **Status: pre-alpha (milestone M1).** The proxy relays the Messages API (including
-> streaming) but does **not sanitize anything yet**. Content requests are refused unless
-> `CPROXY_UNSAFE_PASSTHROUGH=1` is set for protocol testing with synthetic data.
-> Do not use it with real engagement data before version 0.1.0 (milestone M3).
+> **Status: pre-alpha (milestone M2).** The proxy relays the Messages API (including
+> streaming), replaces every value stored in the engagement's encrypted vault and restores
+> pseudonyms in responses. There is no way to seed values and no regex detection yet (M3),
+> so in practice nothing is detected. Do not use it with real engagement data before
+> version 0.1.0 (milestone M3).
 
 The full specification is [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
 
@@ -18,6 +19,7 @@ The full specification is [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
 ```bash
 uv sync --all-extras
 uv run cproxy --help
+uv run cproxy engagement create demo        # key in the OS keyring (or --passphrase)
 uv run cproxy serve --config config.example.yaml
 curl http://127.0.0.1:8787/healthz
 ```

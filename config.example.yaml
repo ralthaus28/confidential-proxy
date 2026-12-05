@@ -12,6 +12,7 @@ policies:
   count_tokens: sanitize   # sanitize | reject
   model_notice: true
   forward_hint_headers: false
+  attribution_pattern: "^x-anthropic-billing-header:"
 detectors:
   regex: { enabled: true, extra_patterns: [] }
   ner:
@@ -42,3 +43,4 @@ audit:
   retention_days: 30
 vault:
   unlock: startup          # startup | lazy
+  data_dir: null           # default: $XDG_DATA_HOME/confidential-proxy
