@@ -1,13 +1,13 @@
 [project]
 name = "confidential-proxy"
-version = "0.0.1"
+version = "0.1.0"
 description = "Self-hosted reverse proxy that pseudonymizes confidential data between Claude Code and the Anthropic Messages API."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",

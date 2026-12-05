@@ -41,6 +41,7 @@ allowlist:
 audit:
   capture_sanitized_bodies: true
   retention_days: 30
+  dir: null                # default: $XDG_STATE_HOME/confidential-proxy
 vault:
   unlock: startup          # startup | lazy
   data_dir: null           # default: $XDG_DATA_HOME/confidential-proxy
