@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from functools import cache
 from importlib import resources
 
@@ -95,8 +95,11 @@ def generic_tld(tld: str) -> bool:
     return tld in GENERIC_GTLDS or (tld in _country_tlds() and tld not in CODE_LIKE_CC)
 
 
+# Patterns start with a character class and check the preceding character right after
+# it: CPython's regex engine can then skip to candidate positions (several times faster).
 _NAME_RE = re.compile(
-    r"(?<![\w.-])((?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63})"
+    r"([A-Za-z0-9_](?<![\w.-].)(?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\."
+    r"(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z]{2,63})"
     r"(?![\w-]|\.[A-Za-z0-9])\.?"
 )
 _EMAIL_RE = re.compile(
@@ -133,13 +136,16 @@ _NETBIOS = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,14}$")
 # --- addresses (D-39) ----------------------------------------------------------------------
 
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
-_IPV4_RE = re.compile(rf"(?<![\w.])({_OCTET}(?:\.{_OCTET}){{3}})(/(?:3[0-2]|[12]?\d))?(?!\.?\d|\w)")
+_IPV4_RE = re.compile(
+    r"(\d(?<![\w.]\d)\d{0,2}\.\d{1,3}\.\d{1,3}\.\d{1,3})(/(?:3[0-2]|[12]?\d))?(?!\.?\d|\w)"
+)  # octet ranges are checked by the normalizer
 _IPV6_RE = re.compile(
-    r"(?<![\w:.])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(?:%[\w.]+)?(?![\w:.])"
+    r"([0-9A-Fa-f:](?<![\w:.].)[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){1,7})(?:%[\w.]+)?(?![\w:.])"
 )
 _MAC_RE = re.compile(
-    r"(?<![0-9A-Fa-f:-])((?:[0-9A-Fa-f]{2}([:-]))(?:[0-9A-Fa-f]{2}\2){4}[0-9A-Fa-f]{2})(?![0-9A-Fa-f:-])"
-    r"|(?<![\w.])([0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4})(?![\w.])"
+    r"([0-9A-Fa-f](?<![0-9A-Fa-f:-].)[0-9A-Fa-f]([:-])(?:[0-9A-Fa-f]{2}\2){4}[0-9A-Fa-f]{2})"
+    r"(?![0-9A-Fa-f:-])"
+    r"|([0-9A-Fa-f](?<![\w.].)[0-9A-Fa-f]{3}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4})(?![\w.])"
 )
 IPV6_POOL = ipaddress.IPv6Network("2001:db8::/32")
 # Counter-style pseudonym templates (section 6.3.1); never findings even if not issued.
@@ -155,8 +161,9 @@ _KEYWORDS = (
     r"secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|auth[_-]?token|access[_-]?token|"
     r"refresh[_-]?token|token|private[_-]?key|account[_-]?key|shared[_-]?access[_-]?key|psk)"
 )
-_ASSIGN_RE = re.compile(
-    rf"(?i)(?<![\w-])[\"']?(?:[\w-]*[_-])?(?P<kw>{_KEYWORDS})[\"']?(?P<sp>\s*)(?P<op>[:=])[ \t]*"
+_ASSIGN_TRIGGERS = ("pass", "pwd", "secret", "key", "token", "psk")
+_ASSIGN_RE = re.compile(  # matched at word starts found via _ASSIGN_TRIGGERS
+    rf"(?i)(?:[\w-]*[_-])?(?P<kw>{_KEYWORDS})[\"']?(?P<sp>\s*)(?P<op>[:=])[ \t]*"
     r"(?:(?P<q>[\"'])(?P<qv>[^\"'\n]{3,200})(?P=q)|(?P<uv>[^\s\"'<>;,{}()\[\]]{3,200}))"
 )
 _PLACEHOLDER = re.compile(
@@ -169,19 +176,19 @@ _LONG_FLAG_RE = re.compile(
     r"(?<!\S)--(?:password|passwd|pass|pwd)(?:=|\s+)(?:([\"'])(?P<qv>[^\"'\n]+)\1|(?P<uv>[^\s\"']+))"
 )
 _AESKEY_RE = re.compile(r"(?<!\S)-aesKey\s+([0-9A-Fa-f]{32,64})\b")
-_TOKEN_RES: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),  # JWT
-    re.compile(
+_TOKEN_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("eyJ", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),  # JWT
+    ("-----BEGIN", re.compile(
         r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]+?"
         r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----"
-    ),
-    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),  # AWS access key id
-    re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),  # GCP API key
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b"),  # GitHub
-    re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b"),  # Slack
-    re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"),  # Anthropic
-    re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9]{32,}\b"),  # OpenAI-style
-)
+    )),
+    ("IA", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),  # AWS access key id
+    ("AIza", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),  # GCP API key
+    ("_", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b")),  # GitHub
+    ("xox", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b")),  # Slack
+    ("sk-ant-", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}")),  # Anthropic
+    ("sk-", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9]{32,}\b")),  # OpenAI-style
+)  # fmt: skip
 # netexec/crackmapexec success lines: "[+] DOMAIN\user:Password (Pwn3d!)" or ":<NT hash>".
 _NXC_CRED_RE = re.compile(r"\[\+\]\s+[^\s\\]+\\[^\s:\\]+:(?P<v>[^\s]+)")
 _HEX32 = re.compile(r"^[0-9A-Fa-f]{32}$")
@@ -194,6 +201,13 @@ _TOOLS = (
     r"lookupsid|samrdump|mssqlclient|addcomputer|rbcd|dacledit|owneredit|findDelegation|"
     r"ticketer)(?:\.py)?"
 )
+_TOOL_WORDS = (
+    "nxc", "netexec", "crackmapexec", "cme", "evil-winrm", "smbclient", "rpcclient", "xfreerdp",
+    "sqlcmd", "mysql", "ldapsearch", "hydra", "certipy", "bloodhound-python", "kerbrute",
+    "impacket", "secretsdump", "psexec", "wmiexec", "smbexec", "atexec", "dcomexec", "getuserspns",
+    "getnpusers", "gettgt", "getst", "lookupsid", "samrdump", "mssqlclient", "addcomputer", "rbcd",
+    "dacledit", "owneredit", "finddelegation", "ticketer",
+)  # fmt: skip
 _TOOL_LINE_RE = re.compile(rf"(?:^|[\s;|&(`/])(?:{_TOOLS})(?=\s)")
 _VAL = r"(?:([\"'])(?P<qv>.+?)\1|(?P<uv>[^\s\"']+))"
 _TOOL_SECRET_RES = (
@@ -227,6 +241,56 @@ _HASH_KW_RE = re.compile(
     r"(?i)(?:\bntlm\b|\bnt ?hash\b|\blm ?hash\b|(?<!\S)-hashes\b|\bhash(?:es)?\b)\s*[:=]?\s*"
     r"(?:([0-9A-F]{32})?:)?([0-9A-F]{32})\b"
 )
+
+
+_WORD = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+_HEX = frozenset("0123456789abcdefABCDEF")
+
+
+def _name_start(text: str, i: int) -> int | None:
+    """Token start for a dot at ``i`` that may belong to a host name, else None."""
+    if i == 0 or i + 1 >= len(text) or text[i - 1] not in _WORD or not text[i + 1].isalpha():
+        return None
+    start = i
+    while start > 0 and i - start < 253 and (text[start - 1] in _WORD or text[start - 1] == "."):
+        start -= 1
+    while start < i and text[start] in "-.":
+        start += 1
+    return start
+
+
+def _mac_start(text: str, i: int) -> int | None:
+    """Start of a MAC candidate around separator ``i`` (xx:xx:… or xxxx.xxxx.xxxx)."""
+    sep = text[i]
+    if sep == ".":
+        if i >= 4 and all(c in _HEX for c in text[i - 4 : i]) and text[i + 10 : i + 11] != "":
+            return i - 4
+        return None
+    if i >= 2 and text[i - 2] in _HEX and text[i - 1] in _HEX and text[i + 3 : i + 4] == sep:
+        return i - 2
+    return None
+
+
+def _triggered(
+    text: str, literal: str, start_of: Callable[[str, int], int | None], rx: re.Pattern[str]
+) -> Iterator[re.Match[str]]:
+    """Run ``rx`` only at candidate starts found around occurrences of ``literal``.
+
+    A plain ``str.find`` loop is far cheaper than letting the regex engine try
+    every position of a large text.
+    """
+    tried: set[int] = set()
+    end_of_last = -1
+    pos = text.find(literal)
+    while pos != -1:
+        start = start_of(text, pos) if pos > end_of_last else None
+        if start is not None and start not in tried:
+            tried.add(start)
+            m = rx.match(text, start)
+            if m is not None:
+                end_of_last = m.end()
+                yield m
+        pos = text.find(literal, pos + 1)
 
 
 class RegexDetector:
@@ -301,26 +365,34 @@ class RegexDetector:
     # --- candidates ----------------------------------------------------------------------
 
     def _candidates(self, text: str) -> Iterator[tuple[int, int, EntityType]]:
-        yield from self._names(text)
-        yield from self._emails(text)
-        yield from self._ad_accounts(text)
-        for m in _IPV4_RE.finditer(text):
-            yield m.start(), m.end(), "ipv4_cidr" if m.group(2) else "ipv4"
-        for m in _IPV6_RE.finditer(text):
-            if m.group(1).count(":") >= 2:
-                yield m.start(1), m.end(1), "ipv6"
-        for m in _MAC_RE.finditer(text):
-            g = 1 if m.group(1) else 3
-            yield m.start(g), m.end(g), "mac"
-        yield from self._secrets(text)
-        yield from self._hashes(text)
-        yield from self._tool_lines(text)
+        low = text.lower()
+        if "." in text:
+            yield from self._names(text)
+            for m in _IPV4_RE.finditer(text):
+                yield m.start(), m.end(), "ipv4_cidr" if m.group(2) else "ipv4"
+        if "@" in text:
+            yield from self._emails(text)
+        if "\\" in text:
+            yield from self._ad_accounts(text)
+        if text.count(":") >= 2:
+            for m in _IPV6_RE.finditer(text):
+                if m.group(1).count(":") >= 2:
+                    yield m.start(1), m.end(1), "ipv6"
+        for sep in ":-.":
+            if sep in text:
+                for m in _triggered(text, sep, _mac_start, _MAC_RE):
+                    g = 1 if m.group(1) else 3
+                    yield m.start(g), m.end(g), "mac"
+        yield from self._secrets(text, low)
+        yield from self._hashes(text, low)
+        if any(tool in low for tool in _TOOL_WORDS):
+            yield from self._tool_lines(text)
         for rx, etype in self._extra:
             for m in rx.finditer(text):
                 yield m.start(), m.end(), etype
 
     def _names(self, text: str) -> Iterator[tuple[int, int, EntityType]]:
-        for m in _NAME_RE.finditer(text):
+        for m in _triggered(text, ".", _name_start, _NAME_RE):
             if text[m.end(1) : m.end(1) + 1] in ("(", "["):
                 continue  # method call or indexing: code, not a host
             candidate = m.group(1)
@@ -358,8 +430,8 @@ class RegexDetector:
             if ok:
                 yield m.start(), m.end(), "ad_account"
 
-    def _secrets(self, text: str) -> Iterator[tuple[int, int, EntityType]]:
-        for m in _ASSIGN_RE.finditer(text):
+    def _secrets(self, text: str, low: str) -> Iterator[tuple[int, int, EntityType]]:
+        for m in self._assignments(text, low):
             group = "qv" if m.group("qv") is not None else "uv"
             value = m.group(group)
             if _PLACEHOLDER.match(value):
@@ -371,34 +443,62 @@ class RegexDetector:
             ):
                 continue  # code: `password = args.password`, `password=password`
             yield m.start(group), m.end(group), "secret"
-        for m in _LONG_FLAG_RE.finditer(text):
-            g = "qv" if m.group("qv") is not None else "uv"
-            yield m.start(g), m.end(g), "secret"
-        for m in _AESKEY_RE.finditer(text):
-            yield m.start(1), m.end(1), "secret"
-        for rx in _TOKEN_RES:
-            for m in rx.finditer(text):
-                yield m.start(), m.end(), "secret"
-        for m in _NXC_CRED_RE.finditer(text):
-            value = m.group("v")
-            yield m.start("v"), m.end("v"), "hash" if _HEX32.match(value) else "secret"
-        for m in _URL_CRED_RE.finditer(text):
-            yield m.start("u"), m.end("u"), "username"
-            yield m.start("p"), m.end("p"), "secret"
+        if "--p" in low:
+            for m in _LONG_FLAG_RE.finditer(text):
+                g = "qv" if m.group("qv") is not None else "uv"
+                yield m.start(g), m.end(g), "secret"
+        if "-aeskey" in low:
+            for m in _AESKEY_RE.finditer(text):
+                yield m.start(1), m.end(1), "secret"
+        for trigger, rx in _TOKEN_RES:
+            if trigger in text:
+                for m in rx.finditer(text):
+                    yield m.start(), m.end(), "secret"
+        if "[+]" in text:
+            for m in _NXC_CRED_RE.finditer(text):
+                value = m.group("v")
+                yield m.start("v"), m.end("v"), "hash" if _HEX32.match(value) else "secret"
+        if "://" in text:
+            for m in _URL_CRED_RE.finditer(text):
+                yield m.start("u"), m.end("u"), "username"
+                yield m.start("p"), m.end("p"), "secret"
 
-    def _hashes(self, text: str) -> Iterator[tuple[int, int, EntityType]]:
-        for m in _SECRETSDUMP_RE.finditer(text):
-            user = m.group("user")
-            yield m.start("user"), m.end("user"), "ad_account" if "\\" in user else "username"
-            yield m.start("lm"), m.end("lm"), "hash"
-            yield m.start("nt"), m.end("nt"), "hash"
-        for rx in (_NETNTLMV2_RE, _NETNTLMV1_RE, _KRB_RE):
-            for m in rx.finditer(text):
+    @staticmethod
+    def _assignments(text: str, low: str) -> Iterator[re.Match[str]]:
+        """Run the assignment pattern only at word starts that contain a keyword."""
+        starts: set[int] = set()
+        for trigger in _ASSIGN_TRIGGERS:
+            pos = low.find(trigger)
+            while pos != -1:
+                ws = pos
+                while ws > 0 and pos - ws < 64 and (text[ws - 1].isalnum() or text[ws - 1] in "_-"):
+                    ws -= 1
+                starts.add(ws)
+                pos = low.find(trigger, pos + 1)
+        for ws in sorted(starts):
+            m = _ASSIGN_RE.match(text, ws)
+            if m is not None:
+                yield m
+
+    def _hashes(self, text: str, low: str) -> Iterator[tuple[int, int, EntityType]]:
+        if ":::" in text:
+            for m in _SECRETSDUMP_RE.finditer(text):
+                user = m.group("user")
+                yield m.start("user"), m.end("user"), "ad_account" if "\\" in user else "username"
+                yield m.start("lm"), m.end("lm"), "hash"
+                yield m.start("nt"), m.end("nt"), "hash"
+        if "::" in text:
+            for rx in (_NETNTLMV2_RE, _NETNTLMV1_RE):
+                for m in rx.finditer(text):
+                    yield m.start(), m.end(), "hash"
+        if "$krb5" in text or "$DCC2$" in text:
+            for m in _KRB_RE.finditer(text):
                 yield m.start(), m.end(), "hash"
-        for m in _HASH_KW_RE.finditer(text):
-            for g in (1, 2):
-                if m.group(g):
-                    yield m.start(g), m.end(g), "hash"
+        if "hash" in low or "ntlm" in low:
+            for m in _HASH_KW_RE.finditer(text):
+                for g in (1, 2):
+                    if m.group(g):
+                        yield m.start(g), m.end(g), "hash"
 
     def _tool_lines(self, text: str) -> Iterator[tuple[int, int, EntityType]]:
         offset = 0

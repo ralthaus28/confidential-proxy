@@ -93,7 +93,7 @@ class VaultSanitizer:
         )
 
     async def sanitize(self, body: bytes, ctx: RequestContext) -> Sanitized:
-        from confidential_proxy.sanitize.walker import DetectWalker, RequestWalker
+        from confidential_proxy.sanitize.walker import DetectWalker, RequestWalker, encode_json
 
         report = SanitizeReport()
         hits0, misses0 = self._cache.hits, self._cache.misses
@@ -105,19 +105,25 @@ class VaultSanitizer:
             raise PipelineBlocked("decode_error") from None
         if not isinstance(parsed, dict):
             raise PipelineBlocked("decode_error")
+        from confidential_proxy.sanitize.text import MemoDetector
+
         attribution = self._config.policies.attribution_pattern
-        detector = self._detector(ctx.engagement, snapshot.matcher)
+        digests: dict[int, str] = {}
+        raw = self._detector(ctx.engagement, snapshot.matcher)
+        detector = MemoDetector(raw) if raw is not None else None
         if detector is not None:
             scan = DetectWalker(
-                snapshot.matcher, engagement=ctx.engagement, cache=self._cache,
-                detector=detector, attribution_pattern=attribution,
+                snapshot.matcher, engagement=ctx.engagement, version=snapshot.version,
+                cache=self._cache, detector=detector, digests=digests,
+                attribution_pattern=attribution,
             )  # fmt: skip
             scan.walk(parsed)
             report.new_entries = self._allocate(ctx, snapshot.matcher, scan.findings)
             scan.commit()
             if report.new_entries:
                 snapshot = self._engagements.snapshot(ctx.engagement)
-                detector = self._detector(ctx.engagement, snapshot.matcher)
+                raw = self._detector(ctx.engagement, snapshot.matcher)
+                detector = MemoDetector(raw) if raw is not None else None
         t1 = time.monotonic()
         stats: Counter[tuple[str, str]] = Counter()
         walker = RequestWalker(
@@ -129,9 +135,10 @@ class VaultSanitizer:
             attribution_pattern=attribution,
             detector=detector,
             stats=stats,
+            digests=digests,
         )
         out = walker.walk(parsed)
-        data = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode()
+        data = encode_json(out, walker.encoded).encode()
         t2 = time.monotonic()
         report.replacements = {f"{t}:{d}": n for (t, d), n in sorted(stats.items())}
         report.cache_hits = self._cache.hits - hits0

@@ -223,3 +223,38 @@ def test_sse_unparseable_tool_json_passed_through(vault: Vault, m: VaultMatcher)
     events = run_sse(m, frames)
     deltas = [d for n, d in events if n == "content_block_delta"]
     assert deltas[0]["delta"]["partial_json"] == '{"a": '
+
+
+def test_sse_collects_unknown_pseudonyms(vault: Vault, m: VaultMatcher) -> None:  # FR-R-07
+    frames = [
+        ev(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "text", "text": ""},
+            },
+        ),
+        ev(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": "see h9999.org"},
+            },
+        ),
+        ev(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": "77.invalid now"},
+            },
+        ),
+        ev("content_block_stop", {"type": "content_block_stop", "index": 0}),
+    ]
+    parser, restorer = SseParser(), SseRestorer(m)
+    for f in frames:
+        for e in parser.feed(f):
+            restorer.process(e)
+    assert restorer.unknown == ["h9999.org77.invalid"]

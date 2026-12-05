@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import marshal
 import re
 from collections import Counter, OrderedDict
 from typing import Any
@@ -60,6 +61,9 @@ class BlockCache:
         self.misses += 1
         return False, None
 
+    def contains(self, key: tuple[str, int, str, str]) -> bool:
+        return key in self._data
+
     def put(self, key: tuple[str, int, str, str], value: Json) -> None:
         self._data[key] = value
         self._data.move_to_end(key)
@@ -79,8 +83,12 @@ class RequestWalker:
         attribution_pattern: str | None = None,
         detector: TextDetector | None = None,
         stats: Counter[tuple[str, str]] | None = None,
+        digests: dict[int, str] | None = None,
     ) -> None:
         self._m = matcher
+        self._digests = digests if digests is not None else {}
+        self.encoded: dict[int, str] = {}
+        """id(output block) -> its JSON encoding, for ``encode_json`` (cached across requests)."""
         self._detector = detector
         self.stats: Counter[tuple[str, str]] = stats if stats is not None else Counter()
         self._engagement = engagement
@@ -248,23 +256,53 @@ class RequestWalker:
             raise PipelineBlocked("tool_name")
         return out
 
+    def _digest(self, value: Json) -> str:
+        """sha256 of a block, computed once per request object (shared between passes)."""
+        digest = self._digests.get(id(value))
+        if digest is None:
+            # marshal format 2 has no object references, so equal JSON values always
+            # serialize identically; it is ~3x faster than json.dumps. In-memory keys only.
+            digest = hashlib.sha256(marshal.dumps(value, 2)).hexdigest()
+            self._digests[id(value)] = digest
+        return digest
+
     def _cache_key(self, kind: str, value: Json) -> tuple[str, int, str, str]:
-        digest = hashlib.sha256(
-            json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
-        ).hexdigest()
-        return (self._engagement, self._version, kind, digest)
+        return (self._engagement, self._version, kind, self._digest(value))
 
     def _cached(self, kind: str, value: Json, fn: Any) -> Json:
         key = self._cache_key(kind, value)
         hit, cached = self._cache.get(key)
         if hit:
-            result, delta = cached
+            result, delta, encoded = cached
             self.stats.update(delta)
+            self.encoded[id(result)] = encoded
             return result
         before = Counter(self.stats)
         result = fn(value)
-        self._cache.put(key, (result, self.stats - before))
+        encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        self._cache.put(key, (result, self.stats - before, encoded))
+        self.encoded[id(result)] = encoded
         return result
+
+
+def encode_json(value: Json, encoded: dict[int, str]) -> str:
+    """``json.dumps(value, ensure_ascii=False, separators=(",", ":"))``, reusing the
+    encodings of cached blocks instead of serializing them again."""
+    pre = encoded.get(id(value))
+    if pre is not None:
+        return pre
+    if isinstance(value, dict):
+        return (
+            "{"
+            + ",".join(
+                json.dumps(k, ensure_ascii=False) + ":" + encode_json(v, encoded)
+                for k, v in value.items()
+            )
+            + "}"
+        )
+    if isinstance(value, list):
+        return "[" + ",".join(encode_json(v, encoded) for v in value) + "]"
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 class DetectWalker(RequestWalker):
@@ -279,13 +317,16 @@ class DetectWalker(RequestWalker):
         matcher: VaultMatcher,
         *,
         engagement: str,
+        version: int,
         cache: BlockCache,
         detector: TextDetector,
+        digests: dict[int, str],
         attribution_pattern: str | None = None,
     ) -> None:
         super().__init__(matcher, engagement=engagement, version=-1, cache=cache,
                          model_notice=False, attribution_pattern=attribution_pattern,
-                         detector=detector)  # fmt: skip
+                         detector=detector, digests=digests)  # fmt: skip
+        self._sanitized_version = version
         self.findings: dict[tuple[str, str], Span] = {}
         self._pending: list[tuple[str, int, str, str]] = []
 
@@ -303,7 +344,10 @@ class DetectWalker(RequestWalker):
         return self._text(name)
 
     def _cached(self, kind: str, value: Json, fn: Any) -> Json:
-        key = self._cache_key("detect:" + kind, value)
+        digest = self._digest(value)
+        if self._cache.contains((self._engagement, self._sanitized_version, kind, digest)):
+            return value  # fully sanitized at this vault version: its findings are stored
+        key = (self._engagement, -1, "detect:" + kind, digest)
         hit, _ = self._cache.get(key)
         if not hit:
             fn(value)

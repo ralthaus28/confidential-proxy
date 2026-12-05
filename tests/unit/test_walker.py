@@ -246,3 +246,15 @@ def test_cache_invalidated_by_vault_version(vault: Vault) -> None:  # FR-S-07
         body(messages=[{"role": "user", "content": "k.vandersloot"}])
     )
     assert "k.vandersloot" not in json.dumps(out)
+
+
+def test_encode_json_matches_json_dumps(vault: Vault) -> None:
+    from confidential_proxy.sanitize.walker import encode_json
+
+    cache = BlockCache()
+    for _ in range(2):  # second round reuses cached encodings
+        w = walker(vault, cache=cache)
+        out = w.walk(body())
+        assert encode_json(out, w.encoded) == json.dumps(
+            out, ensure_ascii=False, separators=(",", ":")
+        )

@@ -22,6 +22,25 @@ class TextDetector(Protocol):
     def detect_sync(self, text: str) -> list[Span]: ...
 
 
+class MemoDetector:
+    """Per-request memo of detector results: each distinct string is scanned once.
+
+    Pass 2 reuses pass-1 results, and the post-check of an unchanged string is free.
+    """
+
+    def __init__(self, inner: TextDetector) -> None:
+        self.inner = inner
+        self.name = inner.name
+        self._memo: dict[str, list[Span]] = {}
+
+    def detect_sync(self, text: str) -> list[Span]:
+        spans = self._memo.get(text)
+        if spans is None:
+            spans = self.inner.detect_sync(text)
+            self._memo[text] = spans
+        return spans
+
+
 def pseudonym_for(entry: Entry, occurrence: str) -> str:
     """Pseudonym spelling for one occurrence of a real value (D-27)."""
     if not entry.case_insensitive:

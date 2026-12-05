@@ -33,6 +33,7 @@ from confidential_proxy.engagement import (
 )
 from confidential_proxy.restore.json import restore_message
 from confidential_proxy.restore.sse import SseParser, SseRestorer
+from confidential_proxy.restore.text import unknown_pseudonyms
 from confidential_proxy.sanitize.pipeline import (
     Endpoint,
     PipelineBlocked,
@@ -288,8 +289,16 @@ def _restore_json(content: bytes, matcher: VaultMatcher, rid: str) -> bytes:
         return content
     if not isinstance(message, dict):
         return content
+    _log_unknown(rid, unknown_pseudonyms(content.decode("utf-8", "replace"), matcher))
     restored = restore_message(message, matcher)
     return json.dumps(restored, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _log_unknown(rid: str, tokens: list[str]) -> None:
+    """FR-R-07: invented pseudonyms are left as they are and logged."""
+    if tokens:
+        log.warning("request %s: unknown_pseudonym x%d: %s", rid, len(tokens),
+                    ", ".join(sorted(set(tokens))[:10]))  # fmt: skip
 
 
 async def _relay_sse(
@@ -320,6 +329,8 @@ async def _relay_sse(
         yield STREAM_ERROR_EVENT
     finally:
         await resp.aclose()
+        if restorer is not None:
+            _log_unknown(rid, restorer.unknown)
 
 
 def _report_dropped(st: _State, dropped: list[str]) -> None:
