@@ -55,7 +55,8 @@ def find_spans(
 
     Text that already is an issued pseudonym is excluded (FR-S-09).
     """
-    pseudo = [h for h, _ in matcher.find_pseudonyms(text)]
+    # Issued pseudonyms (FR-S-09) and allowlisted values (FR-S-10) mask other matches.
+    pseudo = [h for h, _ in matcher.find_pseudonyms(text)] + matcher.find_allowlisted(text)
     spans = [
         Span(h.start, h.end, h.entry.type, 1.0, "vault", ref=h.entry)
         for h in matcher.find_reals(text)

@@ -172,3 +172,38 @@ def test_keyring_unavailable(tmp_path: Path) -> None:
     keyring.set_keyring(FailKeyring())
     with pytest.raises(VaultKeyError, match="keyring unavailable"):
         Vault.open(tmp_path / "y" / "vault.db", passphrase=None)
+
+
+def test_export_import_round_trip(tmp_path: Path) -> None:  # FR-V-11
+    vault = new_vault(tmp_path)
+    entry = vault.add("hostname", "dc01.export-canary.lan")
+    out = tmp_path / "demo.cpvault"
+    vault.export(out, passphrase="export passphrase", kdf=FAST_KDF)
+    assert stat.S_IMODE(os.stat(out).st_mode) == 0o600
+    assert b"export-canary" not in out.read_bytes()
+    with pytest.raises(VaultKeyError):
+        Vault.open(out, passphrase="correct horse battery staple")  # export key differs
+    imported = Vault.import_file(
+        out, tmp_path / "copy" / "vault.db", name="copy",
+        import_passphrase="export passphrase", passphrase="new passphrase", kdf=FAST_KDF,
+    )  # fmt: skip
+    found = imported.lookup("hostname", "dc01.export-canary.lan")
+    assert found is not None and found.pseudonym == entry.pseudonym
+    assert imported.name == "copy" and imported.vault_id != vault.vault_id
+    with pytest.raises(VaultKeyError):
+        Vault.import_file(
+            out,
+            tmp_path / "x" / "vault.db",
+            name="x",
+            import_passphrase="wrong",
+            passphrase="p",
+            kdf=FAST_KDF,
+        )
+
+
+def test_allowlist_status(tmp_path: Path) -> None:  # FR-S-10
+    vault = new_vault(tmp_path)
+    v0 = vault.version
+    entry = vault.allowlist("hostname", "build.allow-canary.lan")
+    assert entry.status == "allowlisted"
+    assert vault.version > v0

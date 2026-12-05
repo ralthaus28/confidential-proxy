@@ -73,6 +73,7 @@ class VaultMatcher:
         self._ci = _Automaton()
         self._cs = _Automaton()
         self._pseudo = _Automaton()
+        self._allowed = _Automaton()
         self._restores = restores
         self.by_normalized: dict[str, Entry] = {}
         """Normalized real value -> active entry, for mapping detector spans (FR-S pipeline)."""
@@ -91,6 +92,8 @@ class VaultMatcher:
                 self.known_domains.add(registrable_domain(norm) if "." in norm else norm)
             if e.status == "allowlisted":
                 self.allowlisted.add(norm.lower())
+                for form in {display, norm}:
+                    self._allowed.add(lower_preserving_length(form), e)
                 continue
             self.by_normalized.setdefault(norm, e)
             if e.status != "active" or not e.matchable:
@@ -101,7 +104,7 @@ class VaultMatcher:
                     self._ci.add(lower_preserving_length(form), e)
                 else:
                     self._cs.add(form, e)
-        for a in (self._ci, self._cs, self._pseudo):
+        for a in (self._ci, self._cs, self._pseudo, self._allowed):
             a.build()
         self.max_pseudonym_len = self._pseudo.max_len
 
@@ -118,6 +121,14 @@ class VaultMatcher:
             if entry.type in NO_BOUNDARY_TYPES or _boundary_ok(text, start, end, "", True)[0]:
                 hits.append(Hit(start, end, entry))
         return hits
+
+    def find_allowlisted(self, text: str) -> list[Hit]:
+        """Occurrences of allowlisted values; they mask other matches (FR-S-10)."""
+        return [
+            Hit(start, end, entry)
+            for start, end, entry in self._allowed.iter(lower_preserving_length(text))
+            if _boundary_ok(text, start, end, "", True)[0]
+        ]
 
     def find_pseudonyms(
         self, text: str, *, before: str = "", final: bool = True

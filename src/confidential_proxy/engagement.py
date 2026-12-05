@@ -164,6 +164,10 @@ class Engagements:
                 self._snapshots[name] = snap
             return snap
 
+    def matchers(self) -> list[VaultMatcher]:
+        """Matchers of all unlocked engagements (for the log filter, FR-A-02)."""
+        return [s.matcher for s in list(self._snapshots.values())]
+
     def unlock_all(self) -> list[str]:
         """FR-E-04 ``startup``: open every engagement; returns names that stay locked."""
         locked = []

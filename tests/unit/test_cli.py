@@ -30,13 +30,7 @@ def test_version() -> None:
 @pytest.mark.parametrize(
     "argv",
     [
-        ["engagement", "export", "demo"],
-        ["engagement", "import", "demo"],
-        ["seed", "add", "demo", "--type", "ipv4", "192.0.2.1"],
-        ["seed", "import", "demo", "scope.txt"],
-        ["vault", "list", "demo"],
-        ["allow", "demo", "example.org"],
-        ["scan", "demo", "file.txt"],
+        ["seed", "import", "demo", "--source", "cherrytree"],
         ["review", "demo"],
         ["doctor"],
     ],
@@ -78,6 +72,7 @@ def test_serve_runs_uvicorn_with_config(tmp_path: Path, monkeypatch: pytest.Monk
             "access_log": False,
             "server_header": False,
             "proxy_headers": False,
+            "log_config": None,
         }
     ]
 
@@ -119,3 +114,91 @@ def test_engagement_create_uses_keyring(tmp_path: Path, monkeypatch: pytest.Monk
     assert len(backend.data) == 1
     runner.invoke(cli.app, ["engagement", "destroy", "kr", "-c", str(cfg), "--yes"])
     assert backend.data == {}
+
+
+@pytest.fixture
+def cfgfile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    import confidential_proxy.vault.store as store_mod
+    from confidential_proxy.vault.keys import KdfParams
+
+    monkeypatch.setattr(store_mod, "DEFAULT_KDF", KdfParams(n=2**10))
+    monkeypatch.setenv("CPROXY_VAULT_PASSPHRASE", "a long enough passphrase")
+    monkeypatch.setenv("CPROXY_EXPORT_PASSPHRASE", "an export passphrase")
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(f"vault: {{ data_dir: '{tmp_path / 'data'}' }}\n", encoding="utf-8")
+    result = runner.invoke(
+        cli.app, ["engagement", "create", "demo", "-c", str(cfg), "--passphrase"]
+    )
+    assert result.exit_code == 0, result.output
+    return cfg
+
+
+def test_seed_add_prints_pseudonym_only(cfgfile: Path) -> None:
+    out = runner.invoke(cli.app, ["seed", "add", "demo", "10.61.0.5", "-c", str(cfgfile)])
+    assert out.exit_code == 0, out.output
+    assert out.output.startswith("ipv4\t240.") and "new" in out.output
+    assert "10.61.0.5" not in out.output
+    again = runner.invoke(cli.app, ["seed", "add", "demo", "10.61.0.5", "-c", str(cfgfile)])
+    assert "existing" in again.output
+    typed = runner.invoke(cli.app, ["seed", "add", "demo", "Seed Canary GmbH", "--type", "org",
+                                    "-c", str(cfgfile)])  # fmt: skip
+    assert typed.output.startswith("org\tORG-")
+    bad = runner.invoke(cli.app, ["seed", "add", "demo", "x", "--type", "nope", "-c", str(cfgfile)])
+    assert bad.exit_code == 3
+
+
+def test_seed_import_and_vault_list(cfgfile: Path, tmp_path: Path) -> None:
+    scope = tmp_path / "scope.txt"
+    scope.write_text("# scope\n10.61.0.0/24\nhostname: web.seed-canary.lan\nperson: Seed Person\n")
+    out = runner.invoke(cli.app, ["seed", "import", "demo", str(scope), "-c", str(cfgfile)])
+    assert out.exit_code == 0, out.output
+    assert "1\tipv4_cidr" in out.output and "1\tperson" in out.output
+    listed = runner.invoke(cli.app, ["vault", "list", "demo", "-c", str(cfgfile)])
+    assert "seed-canary" not in listed.output and "Seed Person" not in listed.output
+    revealed = runner.invoke(cli.app, ["vault", "list", "demo", "--reveal", "--type", "person",
+                                       "-c", str(cfgfile)])  # fmt: skip
+    assert revealed.output.strip().endswith("Seed Person")
+    assert (
+        runner.invoke(cli.app, ["vault", "list", "demo", "--new", "-c", str(cfgfile)]).output == ""
+    )
+
+
+def test_seed_import_rejects_bad_file(cfgfile: Path, tmp_path: Path) -> None:
+    bad = tmp_path / "bad.csv"
+    bad.write_text("nope,value\n")
+    out = runner.invoke(cli.app, ["seed", "import", "demo", str(bad), "-c", str(cfgfile)])
+    assert out.exit_code == 3 and "line 1: unknown type" in out.output
+
+
+def test_allow_and_scan(cfgfile: Path, tmp_path: Path) -> None:
+    runner.invoke(cli.app, ["seed", "add", "demo", "db1.scan-canary.lan", "-c", str(cfgfile)])
+    notes = tmp_path / "notes.txt"
+    notes.write_text("host db1.scan-canary.lan\nnew 10.61.9.9 and build.scan-canary.lan\n")
+    out = runner.invoke(cli.app, ["scan", "demo", str(notes), "-c", str(cfgfile)])
+    assert out.exit_code == 0, out.output
+    assert "scan-canary" not in out.output and "10.61.9.9" not in out.output
+    assert "1:6\thostname\th" in out.output
+    assert "(new)" in out.output
+    assert out.output.strip().endswith("3 findings (1 in vault, 2 new)")
+    revealed = runner.invoke(cli.app, ["scan", "demo", str(notes), "--reveal", "-c", str(cfgfile)])
+    assert "10.61.9.9" in revealed.output
+    allowed = runner.invoke(cli.app, ["allow", "demo", "build.scan-canary.lan", "-c", str(cfgfile)])
+    assert allowed.output.startswith("allowlisted hostname")
+    after = runner.invoke(cli.app, ["scan", "demo", str(notes), "-c", str(cfgfile)])
+    assert after.output.strip().endswith("2 findings (1 in vault, 1 new)"), after.output
+    # scan never writes
+    listed = runner.invoke(cli.app, ["vault", "list", "demo", "--type", "ipv4", "-c", str(cfgfile)])
+    assert listed.output == ""
+
+
+def test_export_import(cfgfile: Path, tmp_path: Path) -> None:  # FR-V-11
+    runner.invoke(cli.app, ["seed", "add", "demo", "10.61.0.7", "-c", str(cfgfile)])
+    dump = tmp_path / "demo.cpvault"
+    out = runner.invoke(cli.app, ["engagement", "export", "demo", str(dump), "-c", str(cfgfile)])
+    assert out.exit_code == 0, out.output
+    imp = runner.invoke(cli.app, ["engagement", "import", "copy", str(dump), "--passphrase",
+                                  "-c", str(cfgfile)])  # fmt: skip
+    assert imp.exit_code == 0, imp.output
+    assert "1 entries" in imp.output
+    again = runner.invoke(cli.app, ["engagement", "import", "copy", str(dump), "-c", str(cfgfile)])
+    assert again.exit_code == 3

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from confidential_proxy.config import Config
+    from confidential_proxy.config import Config, EngagementOverrides, PseudonymsConfig
     from confidential_proxy.detectors.regex import RegexDetector
     from confidential_proxy.engagement import Engagements
     from confidential_proxy.sanitize.spans import Span
@@ -85,25 +85,11 @@ class VaultSanitizer:
         self._cache = BlockCache()
 
     def _detector(self, engagement: str, matcher: VaultMatcher) -> RegexDetector | None:
-        from confidential_proxy.config import AllowlistConfig
-        from confidential_proxy.detectors.allowlist import Allowlist
-        from confidential_proxy.detectors.regex import RegexDetector
-
-        cfg = self._config.detectors.regex
-        if not cfg.enabled:
-            return None
-        overrides = self._engagements.overrides(engagement)
-        vault = self._engagements.open(engagement)
-        allow = Allowlist(
-            self._config.allowlist,
-            extra=[overrides.allowlist, AllowlistConfig(values=sorted(matcher.allowlisted))],
-        )
-        return RegexDetector(
-            allow,
-            known_domains=frozenset(matcher.known_domains),
-            extra_patterns=[*cfg.extra_patterns, *overrides.extra_patterns],
-            domain_suffix=vault.pseudonyms.domain_suffix,
-            ipv4_pool=vault.pseudonyms.ipv4_pool,
+        return build_regex_detector(
+            self._config,
+            self._engagements.overrides(engagement),
+            matcher,
+            self._engagements.open(engagement).pseudonyms,
         )
 
     async def sanitize(self, body: bytes, ctx: RequestContext) -> Sanitized:
@@ -188,6 +174,33 @@ class VaultSanitizer:
                 new.append({"pseudonym": entry.pseudonym, "type": entry.type,
                             "detector": span.detector})  # fmt: skip
         return new
+
+
+def build_regex_detector(
+    config: Config,
+    overrides: EngagementOverrides,
+    matcher: VaultMatcher,
+    pseudonyms: PseudonymsConfig,
+) -> RegexDetector | None:
+    """The engagement's regex detector, or None when disabled (FR-C-03)."""
+    from confidential_proxy.config import AllowlistConfig
+    from confidential_proxy.detectors.allowlist import Allowlist
+    from confidential_proxy.detectors.regex import RegexDetector
+
+    cfg = config.detectors.regex
+    if not cfg.enabled:
+        return None
+    allow = Allowlist(
+        config.allowlist,
+        extra=[overrides.allowlist, AllowlistConfig(values=sorted(matcher.allowlisted))],
+    )
+    return RegexDetector(
+        allow,
+        known_domains=frozenset(matcher.known_domains),
+        extra_patterns=[*cfg.extra_patterns, *overrides.extra_patterns],
+        domain_suffix=pseudonyms.domain_suffix,
+        ipv4_pool=pseudonyms.ipv4_pool,
+    )
 
 
 async def sanitize_or_block(sanitizer: Sanitizer, body: bytes, ctx: RequestContext) -> Sanitized:

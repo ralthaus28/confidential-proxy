@@ -291,10 +291,10 @@ class DetectWalker(RequestWalker):
 
     def _text(self, text: str) -> str:
         assert self._detector is not None  # noqa: S101 - set in __init__
-        pseudo = [h for h, _ in self._m.find_pseudonyms(text)]
+        masks = [h for h, _ in self._m.find_pseudonyms(text)] + self._m.find_allowlisted(text)
         for span in self._detector.detect_sync(text):
-            if any(span.start < h.end and h.start < span.end for h in pseudo):
-                continue  # FR-S-09: issued pseudonyms are never findings
+            if any(span.start < h.end and h.start < span.end for h in masks):
+                continue  # FR-S-09 / FR-S-10: pseudonyms and allowlisted values are no findings
             value = text[span.start : span.end]
             self.findings.setdefault((span.type, value), span)
         return text

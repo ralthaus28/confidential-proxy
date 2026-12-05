@@ -62,6 +62,14 @@ CREATE TABLE IF NOT EXISTS maps (
 """
 
 
+def _set_meta(conn: sqlite3.Connection, values: dict[str, bytes]) -> None:
+    conn.executemany(
+        "INSERT INTO meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        values.items(),
+    )
+
+
 class VaultError(Exception):
     """Base class; messages never contain real values."""
 
@@ -99,11 +107,16 @@ def _private_dir(path: Path) -> None:
 
 class Vault:
     def __init__(
-        self, path: Path, conn: sqlite3.Connection, keys: VaultKeys, pseudonyms: PseudonymsConfig
+        self,
+        path: Path,
+        conn: sqlite3.Connection,
+        data_key: bytes,
+        pseudonyms: PseudonymsConfig,
     ) -> None:
         self.path = path
         self._conn = conn
-        self._keys = keys
+        self._data_key = data_key
+        self._keys = VaultKeys(data_key)
         self.pseudonyms = pseudonyms
         self.name = self._meta_text("name")
         self.vault_id = self._meta_text("vault_id")
@@ -152,7 +165,7 @@ class Vault:
         with conn:
             conn.executescript(_SCHEMA)
             conn.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", meta.items())
-        return cls(path, conn, VaultKeys(data_key), pseudonyms)
+        return cls(path, conn, data_key, pseudonyms)
 
     @classmethod
     def open(cls, path: Path, *, passphrase: str | None) -> Vault:
@@ -173,7 +186,73 @@ class Vault:
                 bytes(meta["wrapped_key"]), passphrase, bytes(meta["salt"]), kdf
             )
         pseudonyms = PseudonymsConfig.model_validate_json(bytes(meta["pseudonyms"]))
-        return cls(path, conn, VaultKeys(data_key), pseudonyms)
+        return cls(path, conn, data_key, pseudonyms)
+
+    # --- export / import (FR-V-11) ---------------------------------------------------------
+
+    def export(self, dest: Path, *, passphrase: str, kdf: KdfParams | None = None) -> None:
+        """Write an encrypted copy whose key is wrapped with ``passphrase`` only."""
+        if dest.exists():
+            raise VaultError("export file already exists")
+        fd = os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        target = sqlite3.connect(dest)
+        try:
+            self._conn.backup(target)
+            salt, wrapped = wrap_with_passphrase(self._data_key, passphrase, kdf or DEFAULT_KDF)
+            k = kdf or DEFAULT_KDF
+            _set_meta(target, {
+                "key_source": b"passphrase", "salt": salt, "wrapped_key": wrapped,
+                "kdf": json.dumps({"n": k.n, "r": k.r, "p": k.p}).encode(),
+            })  # fmt: skip
+            target.execute("PRAGMA journal_mode=DELETE")
+            target.commit()
+        finally:
+            target.close()
+
+    @classmethod
+    def import_file(
+        cls,
+        src: Path,
+        dest: Path,
+        *,
+        name: str,
+        import_passphrase: str,
+        passphrase: str | None,
+        kdf: KdfParams | None = None,
+    ) -> Vault:
+        """Import an export as a new vault; key goes to the keyring unless ``passphrase``."""
+        if dest.exists():
+            raise VaultError("vault already exists")
+        exported = cls.open(src, passphrase=import_passphrase)  # verifies the passphrase
+        data_key = exported._data_key
+        exported.close()
+        _private_dir(dest.parent)
+        fd = os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        source = sqlite3.connect(src)
+        target = sqlite3.connect(dest)
+        try:
+            source.backup(target)
+        finally:
+            source.close()
+        vault_id = uuid.uuid4().hex
+        meta: dict[str, bytes] = {"name": name.encode(), "vault_id": vault_id.encode()}
+        target.execute("DELETE FROM meta WHERE key IN ('salt', 'wrapped_key', 'kdf')")
+        if passphrase is None:
+            keyring_store(vault_id, data_key)
+            meta["key_source"] = b"keyring"
+        else:
+            k = kdf or DEFAULT_KDF
+            salt, wrapped = wrap_with_passphrase(data_key, passphrase, k)
+            meta |= {
+                "key_source": b"passphrase", "salt": salt, "wrapped_key": wrapped,
+                "kdf": json.dumps({"n": k.n, "r": k.r, "p": k.p}).encode(),
+            }  # fmt: skip
+        _set_meta(target, meta)
+        target.commit()
+        target.close()
+        return cls.open(dest, passphrase=passphrase)
 
     @staticmethod
     def key_source(path: Path) -> str:
@@ -287,9 +366,11 @@ class Vault:
         with self.transaction() as txn:
             entry = self.lookup(etype, value)
             if entry is None:
-                from confidential_proxy.vault.allocator import Allocator
-
-                entry = Allocator(txn, self.pseudonyms).register(etype, value, source="allow")
+                # No structure, parents or aliases: an allowlisted value only masks itself.
+                normalized = normalize(etype, value)
+                n = txn.next_counter("allow")
+                entry = txn.insert(etype, value.strip(), normalized, f"ALLOWED-{n:04d}",
+                                   source="allow")  # fmt: skip
             txn.conn.execute("UPDATE entries SET status='allowlisted' WHERE id=?", (entry.id,))
             txn.changed = True
         found = self.lookup_pseudonym(entry.pseudonym)

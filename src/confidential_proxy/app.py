@@ -23,6 +23,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from confidential_proxy.audit import AuditLog
 from confidential_proxy.config import Config
 from confidential_proxy.engagement import (
     ENGAGEMENT_HEADER,
@@ -47,6 +48,7 @@ log = logging.getLogger(__name__)
 
 TOKEN_HEADER = "x-cp-token"  # noqa: S105 - header name, not a secret
 REQUEST_ID_HEADER = b"x-cp-request-id"
+SESSION_HEADER = "x-claude-code-session-id"
 PASSTHROUGH_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 
 STREAM_ERROR_EVENT = (
@@ -82,6 +84,7 @@ class _State:
     config: Config
     sanitizer: Sanitizer
     engagements: Engagements
+    audit: AuditLog
     client: httpx.AsyncClient | None = None
     reported_dropped: set[str] | None = None
 
@@ -125,27 +128,41 @@ async def count_tokens(request: Request) -> Response:
 async def _content_endpoint(request: Request, endpoint: Endpoint) -> Response:
     st = _state(request)
     rid = _new_request_id()
+    rec: dict[str, object] = {
+        "request_id": rid,
+        "endpoint": endpoint,
+        "session_id": request.headers.get(SESSION_HEADER),
+    }
+
+    def blocked(engagement: str | None, status: int, reason: str, err: str, msg: str) -> Response:
+        st.audit.record(engagement, {**rec, "engagement": engagement, "status": status,
+                                     "outcome": f"blocked:{reason}"})  # fmt: skip
+        return anthropic_error(status, err, msg, rid)
+
     if not _check_token(request, st.config):
-        return anthropic_error(401, "authentication_error", "invalid or missing x-cp-token", rid)
+        return blocked(None, 401, "token", "authentication_error", "invalid or missing x-cp-token")
     try:
         engagement = resolve_engagement(request.headers.get(ENGAGEMENT_HEADER), st.config)
     except EngagementError as exc:
-        return anthropic_error(400, "invalid_request_error", str(exc), rid)
+        return blocked(None, 400, "engagement", "invalid_request_error", str(exc))
 
     if endpoint == "count_tokens" and st.config.policies.count_tokens == "reject":
         # D-26: 404 so Claude Code treats the endpoint as unavailable.
-        return anthropic_error(404, "not_found_error", "count_tokens disabled by proxy policy", rid)
+        return blocked(engagement, 404, "count_tokens_policy", "not_found_error",
+                       "count_tokens disabled by proxy policy")  # fmt: skip
 
     body = await request.body()
     # FR-S-12: decode failure aborts like a post-check hit (422).
     try:
         parsed = json.loads(body)
     except (ValueError, UnicodeDecodeError):
-        return anthropic_error(422, "invalid_request_error", "request body is not valid JSON", rid)
+        return blocked(engagement, 422, "decode_error", "invalid_request_error",
+                       "request body is not valid JSON")  # fmt: skip
     if not isinstance(parsed, dict):
-        return anthropic_error(
-            422, "invalid_request_error", "request body must be a JSON object", rid
-        )
+        return blocked(engagement, 422, "decode_error", "invalid_request_error",
+                       "request body must be a JSON object")  # fmt: skip
+    if isinstance(parsed.get("model"), str):
+        rec["model"] = parsed["model"]
 
     ctx = RequestContext(request_id=rid, engagement=engagement, endpoint=endpoint)
     try:
@@ -153,11 +170,23 @@ async def _content_endpoint(request: Request, endpoint: Endpoint) -> Response:
     except PipelineBlocked as exc:
         log.warning("request %s blocked: %s", rid, exc.reason)
         error_type = "api_error" if exc.status >= 500 else "invalid_request_error"
-        return anthropic_error(
-            exc.status, error_type, f"blocked by confidential-proxy: {exc.reason}", rid
-        )
+        owner = None if exc.reason == "unknown_engagement" else engagement
+        return blocked(owner, exc.status, exc.reason, error_type,
+                       f"blocked by confidential-proxy: {exc.reason}")  # fmt: skip
+    report = sanitized.report
+    rec |= {
+        "engagement": engagement,
+        "new_entries": report.new_entries,
+        "replacements": report.replacements,
+        "cache": {"hits": report.cache_hits, "misses": report.cache_misses},
+        "durations_ms": {k: round(v, 1) for k, v in report.durations_ms.items()},
+    }
+    st.audit.capture(engagement, rid, sanitized.body)
     matcher = sanitized.matcher if endpoint == "messages" else None
-    return await _forward(request, st, rid, sanitized.body, engagement, matcher)
+    meta: dict[str, object] = {}
+    response = await _forward(request, st, rid, sanitized.body, engagement, matcher, meta)
+    st.audit.record(engagement, {**rec, **meta, "outcome": "forwarded"})
+    return response
 
 
 async def models(request: Request) -> Response:
@@ -186,7 +215,9 @@ async def _forward(
     body: bytes,
     engagement: str | None,
     matcher: VaultMatcher | None = None,
+    meta: dict[str, object] | None = None,
 ) -> Response:
+    meta = meta if meta is not None else {}
     assert st.client is not None, "lifespan did not start"  # noqa: S101 - programming error
     started = time.monotonic()
     url = st.config.upstream.base_url + request.url.path
@@ -200,13 +231,20 @@ async def _forward(
         resp = await st.client.send(upstream_req, stream=True)
     except httpx.TimeoutException:
         log.warning("request %s: upstream timeout", rid)
+        meta["status"] = 504
         return anthropic_error(504, "api_error", "confidential-proxy: upstream timeout", rid)
     except httpx.HTTPError as exc:
         log.warning("request %s: upstream unreachable (%s)", rid, type(exc).__name__)
+        meta["status"] = 502
         return anthropic_error(502, "api_error", "confidential-proxy: upstream unreachable", rid)
 
     out_headers = response_headers(resp.headers.raw)
     out_headers.append((REQUEST_ID_HEADER, rid.encode()))
+    meta |= {
+        "status": resp.status_code,
+        "upstream_request_id": resp.headers.get("request-id"),
+        "ttfb_ms": round((time.monotonic() - started) * 1000, 1),
+    }
     log.info(
         "%s %s %s -> %d engagement=%s upstream_request_id=%s ttfb_ms=%d",
         rid,
@@ -311,12 +349,14 @@ def create_app(
     *,
     engagements: Engagements | None = None,
     sanitizer: Sanitizer | None = None,
+    audit: AuditLog | None = None,
 ) -> Starlette:
     engagements = engagements or Engagements(config)
     state = _State(
         config=config,
         sanitizer=sanitizer or VaultSanitizer(config, engagements),
         engagements=engagements,
+        audit=audit or AuditLog(config),
     )
 
     @asynccontextmanager
@@ -325,6 +365,7 @@ def create_app(
             locked = engagements.unlock_all()  # FR-E-04
             for name in locked:
                 log.warning("engagement %s is locked; its requests will be rejected", name)
+        state.audit.prune()
         state.client = create_client(config)
         try:
             yield
