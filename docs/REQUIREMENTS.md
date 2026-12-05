@@ -4,7 +4,7 @@
 |---|---|
 | Document | Software Requirements Specification (SRS) |
 | Version | 0.1 (draft for implementation start) |
-| Status | Decisions D-01 to D-06 and D-19 to D-22 fixed; D-07 to D-18 have proposed defaults (see section 12) |
+| Status | Decisions D-01 to D-06 and D-19 to D-26 fixed; D-07 to D-18 have proposed defaults (see section 12) |
 | Audience | Maintainers, contributors, Claude Code sessions working on this repo |
 
 Keywords **MUST**, **MUST NOT**, **SHOULD**, **MAY** follow RFC 2119.
@@ -279,7 +279,7 @@ Example (`config.example.yaml`, MUST be shipped):
 
 ```yaml
 listen: { host: 127.0.0.1, port: 8787, shared_secret: null }
-upstream: { base_url: https://api.anthropic.com, timeout_s: 600 }
+upstream: { base_url: https://api.anthropic.com, timeout_s: 600, extra_request_headers: [] }
 default_engagement: null
 passthrough_paths: []
 log_level: INFO
@@ -457,6 +457,10 @@ Command name `cproxy` (D-16). Minimum set:
 | D-20 | Config keys added beyond the original example: `listen.shared_secret`, `passthrough_paths`, `log_level`, `vault.unlock`. Env vars `CPROXY_<KEY>` with `__` for nesting (`CPROXY_UPSTREAM__BASE_URL`), lists/maps as JSON. Precedence: env > YAML > defaults. No `.env` file. Missing default config file ⇒ defaults; missing `--config` file ⇒ refuse start | FR-C-01, FR-C-06, FR-P-05, FR-A-05 and FR-E-04 need these keys. |
 | D-21 | `upstream.base_url` must be `https`; plain `http` only to a loopback host. No credentials/query/fragment | FR-P-17 (TLS on) while allowing the mock upstream (T-04). |
 | D-22 | Config errors never contain input values or user-supplied key names. Only known field names, list indices and placeholders (`<key>`) are shown, plus a "did you mean" hint chosen from valid field names. Unknown config keys are errors | FR-A-02, FR-C-01. A typo in a config could otherwise echo a real value into the terminal. |
+| D-23 | M1 "transparent pass-through" vs golden rule 1: content endpoints go through a `Sanitizer` seam. M1's only implementation is an identity pass-through enabled solely by env `CPROXY_UNSAFE_PASSTHROUGH=1` (exact value, logged as a warning). Without it, `/v1/messages` and `count_tokens` answer `503 api_error` and nothing is sent. M2 plugs in the real pipeline; the flag is removed in M3 | Keeps "no code path forwards an unsanitized body" true by default while allowing the M1 exit test with synthetic data. |
+| D-24 | Request headers forwarded upstream (allow-list): `anthropic-*`, `authorization`, `x-api-key`, `content-type`, `accept`, `user-agent`, `x-app`, `x-stainless-*`, `x-client-request-id`, plus config `upstream.extra_request_headers`. Others are dropped and their **names** logged once. Header values are never allow-listed (FR-P-06) | Headers travel upstream and can carry data (e.g. custom headers); deny by default. |
+| D-25 | Response headers: forward all except hop-by-hop, `content-length`, `content-encoding`, `date`, `server`. Add `x-cp-request-id` | Response headers go only to the local client. The body is decoded and may change size from M2. |
+| D-26 | `count_tokens: reject` answers `404 not_found_error` locally. Undecodable or non-object JSON bodies answer `422` (FR-S-12). Upstream connect failure `502`, upstream timeout `504`, mid-stream upstream failure ⇒ SSE `error` event and stream end (NFR-08) | 404 mirrors a provider without the endpoint; Claude Code's fallback on it is still to be verified (Q-04). |
 
 ### 12.2 Open, with proposed defaults (change before or during M0 if needed)
 

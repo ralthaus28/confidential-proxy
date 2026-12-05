@@ -3,7 +3,7 @@
 # needs a local OpenAI-compatible server (e.g. Ollama). Without them, set
 # `enabled: false` (the built-in defaults do, D-19).
 listen: { host: 127.0.0.1, port: 8787, shared_secret: null }
-upstream: { base_url: https://api.anthropic.com, timeout_s: 600 }
+upstream: { base_url: https://api.anthropic.com, timeout_s: 600, extra_request_headers: [] }
 default_engagement: null
 passthrough_paths: []
 log_level: INFO

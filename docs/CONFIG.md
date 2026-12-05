@@ -15,6 +15,26 @@ defaults apply. Unknown keys and invalid values make `cproxy serve` refuse to st
 
 `.env` files and secret directories are **not** read.
 
+### Environment variables outside the config model
+
+| Variable | Effect |
+|---|---|
+| `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Outbound proxy for the upstream connection (FR-P-17). |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR` | Custom CA bundle for the upstream connection. TLS verification cannot be turned off. |
+| `CPROXY_UNSAFE_PASSTHROUGH=1` | **Milestone M1 only, synthetic data only.** Forwards `/v1/messages` and `count_tokens` bodies without sanitization. Without it, these endpoints answer `503` and nothing is sent (D-23). Removed in M3. |
+
+## Header policy
+
+Request headers forwarded upstream, byte-for-byte and in order (FR-P-06, FR-P-07, D-24):
+`anthropic-*`, `authorization`, `x-api-key`, `content-type`, `accept`, `user-agent`, `x-app`,
+`x-stainless-*`, `x-client-request-id`, plus `upstream.extra_request_headers`. `x-claude-code-*`
+only with `policies.forward_hint_headers`. `x-cp-*` headers are consumed by the proxy and never
+forwarded. Every other header is dropped; each dropped name is logged once (never its value).
+
+Response headers are passed back unchanged except hop-by-hop headers, `content-length`,
+`content-encoding` (the proxy decodes the body), `date` and `server` (D-25). Every response
+carries `x-cp-request-id` for correlation with the proxy log.
+
 ## Keys
 
 | Key | Default | Description |
@@ -23,9 +43,10 @@ defaults apply. Unknown keys and invalid values make `cproxy serve` refuse to st
 | `listen.port` | `8787` | Bind port. |
 | `listen.shared_secret` | `null` | If set, clients must send header `x-cp-token` (FR-C-06; enforced from M1). |
 | `upstream.base_url` | `https://api.anthropic.com` | Upstream API. Must be `https`; plain `http` only to a loopback host (D-21). No credentials, query or fragment. |
-| `upstream.timeout_s` | `600` | Upstream timeout in seconds. |
+| `upstream.timeout_s` | `600` | Upstream timeout in seconds (connect timeout is capped at 30). |
+| `upstream.extra_request_headers` | `[]` | Additional request header names forwarded upstream (D-24). Proxy-managed headers (`x-cp-*`, `host`, `content-length`, hop-by-hop) are refused. |
 | `default_engagement` | `null` | Engagement used when the `x-cp-engagement` header is missing. `null` = reject such requests (FR-E-02). Names: `[a-z0-9][a-z0-9_-]{0,63}`. |
-| `passthrough_paths` | `[]` | Extra paths forwarded without changes. Everything not served is answered with 404 (FR-P-05). |
+| `passthrough_paths` | `[]` | Extra paths forwarded **without sanitization**, body included. Exact paths of letters, digits and `._~/-`; built-in routes cannot be overridden. Everything not served is answered with 404 (FR-P-05). |
 | `log_level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`. |
 | `policies.images` | `strip` | `strip`, `pass` or `block` for image/document blocks (FR-S-06). |
 | `policies.count_tokens` | `sanitize` | `sanitize` or `reject` for `/v1/messages/count_tokens` (FR-P-02). |

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +72,7 @@ def test_serve_runs_uvicorn_with_config(tmp_path: Path, monkeypatch: pytest.Monk
     path.write_text("listen: { port: 9123 }\n", encoding="utf-8")
     result = runner.invoke(cli.app, ["serve", "--config", str(path)])
     assert result.exit_code == 0, result.output
+    assert logging.getLogger("httpx").level == logging.WARNING  # no URLs in logs
     assert calls == [
         {
             "host": "127.0.0.1",

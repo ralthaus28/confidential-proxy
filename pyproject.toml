@@ -30,6 +30,7 @@ cproxy = "confidential_proxy.cli:main"
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.120",
     "mypy>=1.15",
     "pytest>=8.3",
     "pytest-cov>=6.0",
