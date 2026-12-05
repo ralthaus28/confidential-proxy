@@ -14,9 +14,6 @@ A self-hosted reverse proxy between Claude Code and the Anthropic Messages API. 
 6. **No network calls** except the configured upstream and the configured local detector endpoints. No telemetry.
 7. **Do not use real engagement data** for development or tests. Use only the synthetic fixtures in `tests/fixtures/`.
 
-## Stack
-Python 3.12+, uv, Starlette + uvicorn, httpx, pydantic v2, typer, pyahocorasick, cryptography, keyring, sqlite3. Optional extra `[ner]`: gliner / presidio-analyzer. Tests: pytest, pytest-asyncio, hypothesis, respx. Lint: ruff, mypy --strict.
-
 ## Commands
 ```bash
 uv sync --all-extras            # install
