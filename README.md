@@ -86,6 +86,11 @@ uv run python scripts/check_canaries.py
 
 Read [`CLAUDE.md`](CLAUDE.md) for the golden rules. Use only the synthetic data in `tests/fixtures/`.
 
+## Security
+
+Please report vulnerabilities privately as described in [`SECURITY.md`](SECURITY.md), and
+never include real engagement data in a report.
+
 ## Licence
 
 Apache-2.0, see [`LICENSE`](LICENSE).
