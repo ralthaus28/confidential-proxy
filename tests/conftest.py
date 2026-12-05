@@ -8,9 +8,18 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
 
 
+def load_canary_rows() -> list[tuple[str, str, str]]:
+    """(type, seed|detect, value) rows of tests/fixtures/canaries.tsv."""
+    rows = []
+    for line in (FIXTURES / "canaries.tsv").read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            etype, mode, value = line.split("\t")
+            rows.append((etype, mode, value))
+    return rows
+
+
 def load_canaries() -> list[str]:
-    lines = (FIXTURES / "canaries.txt").read_text(encoding="utf-8").splitlines()
-    return [s.strip() for s in lines if s.strip() and not s.lstrip().startswith("#")]
+    return [value for _, _, value in load_canary_rows()]
 
 
 @pytest.fixture

@@ -1,0 +1,36 @@
+{
+  "model": "claude-x",
+  "max_tokens": 16000,
+  "thinking": {
+    "type": "enabled",
+    "budget_tokens": 8000
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "next step on 10.66.4.20?"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "The host 240.0.1.20 looks like a DC.",
+          "signature": "EqQBCkYIBxgCKkA="
+        },
+        {
+          "type": "redacted_thinking",
+          "data": "EmwKAhgBEgy3"
+        },
+        {
+          "type": "text",
+          "text": "Run kerberoasting next."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": "ok, the hash is $krb5tgs$23$*svc_sql$GLIMMERFIELD.LAN$MSSQLSvc/sql.glimmerfield.lan*$a1b2c3$d4e5f6"
+    }
+  ]
+}

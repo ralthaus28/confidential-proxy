@@ -1,0 +1,20 @@
+{
+  "model": "claude-y",
+  "max_tokens": 1000,
+  "system": [
+    {
+      "type": "text",
+      "text": "You are an agent for Claude Code. Notes from the main session: target range 240.0.1.0/24, domain org01.invalid."
+    },
+    {
+      "type": "text",
+      "text": "Note from confidential-proxy: identifiers in this conversation (hosts, IP addresses, domains, user accounts, organisations, people, secrets) are consistent pseudonyms, for example h0007.org03.invalid, 240.0.7.5, ORG03\\user0012 or SECRET-0005. They are translated back to real values locally. Reproduce them exactly as written, including in commands, file paths and tool calls; do not alter their spelling, expand them or guess the real values."
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "Search the notes for PERSON-0001 and mail user0001@org01.invalid"
+    }
+  ]
+}

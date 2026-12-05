@@ -1,0 +1,39 @@
+{
+  "model": "claude-x",
+  "max_tokens": 32000,
+  "stream": true,
+  "system": [
+    {
+      "type": "text",
+      "text": "x-anthropic-billing-header: cc_version=2.1.337.abc; cc_entrypoint=cli; cch=00000;"
+    },
+    {
+      "type": "text",
+      "text": "You are Claude Code.\n<env>\nWorking directory: /home/tester/work/glimmerfield-lab\nIs directory a git repo: Yes\nPlatform: linux\nToday's date: 2026-12-05\n</env>\nThe customer is Glimmerfield Bauwerk AG; contact Odalys Prewitt-Rahn.",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "<system-reminder>cwd is /home/tester/work/glimmerfield-lab</system-reminder>"
+        },
+        {
+          "type": "text",
+          "text": "Check dc1.glimmerfield.lan and 10.66.4.20 please.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "user_id": "user_abc123_account__session_0f0f"
+  }
+}

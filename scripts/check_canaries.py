@@ -11,7 +11,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-CANARY_FILE = Path("tests/fixtures/canaries.txt")
+CANARY_FILE = Path("tests/fixtures/canaries.tsv")
 EXEMPT_PREFIX = "tests/fixtures/"
 
 
@@ -24,8 +24,10 @@ class Hit:
 def load_canaries(path: Path) -> list[tuple[int, str]]:
     out = []
     for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        value = raw.strip()
-        if value and not value.startswith("#"):
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        value = raw.split("\t")[-1].strip()  # type<TAB>mode<TAB>value
+        if value:
             out.append((lineno, value.lower()))
     return out
 

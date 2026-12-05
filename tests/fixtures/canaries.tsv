@@ -1,0 +1,227 @@
+# Synthetic canary values (section 9, T-05). NOT real data.
+# Columns: type<TAB>seed|detect<TAB>value. 'seed': the T-05 session seeds the value
+# (no M3 detector finds that type); 'detect': left for the detectors to find.
+# scripts/check_canaries.py fails if any value appears outside tests/fixtures/.
+ipv4	detect	10.83.217.44
+ipv4	detect	172.29.141.9
+ipv6	detect	fd3c:9a71:42be::17
+domain	detect	zentrovax.lan
+hostname	detect	srv-fin-db02.zentrovax.lan
+url	detect	https://intranet.krellmund-logistik.ch/hr/payroll
+email	detect	k.vandersloot@krellmund-logistik.ch
+ad_account	detect	ZENTROVAX\svc_backup_7731
+username	seed	p.oyelaran-hesse
+org	seed	Krellmund Logistik AG
+person	seed	Ilsabeth Varnhagen-Quist
+mac	detect	5e:44:9c:a1:07:3b
+secret	detect	Wint3rQuarz!Fjord_2291
+domain	detect	krellmund-logistik.ch
+domain	detect	vandrelia-group.com
+domain	detect	quorvel.local
+domain	detect	ostrafen-bank.at
+hostname	detect	fingw89.zentrovax.lan
+hostname	detect	fingw66.ostrafen-bank.at
+hostname	detect	mxasrv77.ostrafen-bank.at
+hostname	detect	erpnode28.ostrafen-bank.at
+hostname	detect	fingw65.quorvel.local
+hostname	detect	binode39.vandrelia-group.com
+hostname	detect	crmsrv34.vandrelia-group.com
+hostname	detect	esxapp94.ostrafen-bank.at
+hostname	detect	sapsrv71.quorvel.local
+hostname	detect	erpsrv74.vandrelia-group.com
+hostname	detect	mesgw41.zentrovax.lan
+hostname	detect	hrnode72.quorvel.local
+hostname	detect	hrapp27.zentrovax.lan
+hostname	detect	hypervsrv99.ostrafen-bank.at
+hostname	detect	vcsaapp34.quorvel.local
+hostname	detect	mesnode67.krellmund-logistik.ch
+hostname	detect	wsusgw27.ostrafen-bank.at
+hostname	detect	mgmtapp22.ostrafen-bank.at
+hostname	detect	mxaapp52.quorvel.local
+hostname	detect	sccmsrv10.vandrelia-group.com
+hostname	detect	esxnode46.zentrovax.lan
+hostname	detect	hrsrv39.ostrafen-bank.at
+hostname	detect	hypervapp31.quorvel.local
+hostname	detect	sapnode41.krellmund-logistik.ch
+hostname	detect	bigw11.zentrovax.lan
+hostname	detect	messrv31.krellmund-logistik.ch
+hostname	detect	dwhnode93.krellmund-logistik.ch
+hostname	detect	adfsapp58.quorvel.local
+hostname	detect	citrixnode21.vandrelia-group.com
+hostname	detect	wsusgw60.krellmund-logistik.ch
+hostname	detect	finsrv39.zentrovax.lan
+hostname	detect	scansrv73.zentrovax.lan
+hostname	detect	mgmtgw56.zentrovax.lan
+hostname	detect	plmapp68.zentrovax.lan
+hostname	detect	esxnode66.zentrovax.lan
+hostname	detect	adfssrv51.vandrelia-group.com
+hostname	detect	sccmsrv28.krellmund-logistik.ch
+hostname	detect	messrv71.ostrafen-bank.at
+hostname	detect	scangw59.ostrafen-bank.at
+ipv4	detect	172.29.239.117
+ipv4	detect	10.147.196.238
+ipv4	detect	10.83.162.79
+ipv4	detect	10.83.112.181
+ipv4	detect	172.29.110.160
+ipv4	detect	10.83.132.208
+ipv4	detect	10.147.247.112
+ipv4	detect	10.147.36.75
+ipv4	detect	10.147.175.124
+ipv4	detect	10.83.10.16
+ipv4	detect	10.83.8.201
+ipv4	detect	192.168.213.87
+ipv4	detect	10.147.212.50
+ipv4	detect	172.29.33.112
+ipv4	detect	192.168.213.111
+ipv4	detect	192.168.213.202
+ipv4	detect	10.147.119.62
+ipv4	detect	10.147.168.157
+ipv4	detect	172.29.81.24
+ipv4	detect	10.147.235.166
+ipv4	detect	10.83.12.228
+ipv4	detect	10.147.235.223
+ipv4	detect	10.147.109.43
+ipv4	detect	10.83.28.108
+ipv4	detect	10.147.141.244
+ipv4	detect	192.168.213.236
+ipv4	detect	10.83.126.252
+ipv4	detect	172.29.110.147
+ipv4	detect	172.29.232.90
+ipv4	detect	10.83.220.221
+ipv4	detect	192.168.213.99
+ipv4	detect	172.29.50.61
+ipv4	detect	10.83.150.210
+ipv4	detect	192.168.213.62
+ipv4	detect	10.83.95.167
+ipv4	detect	192.168.213.240
+ipv4	detect	172.29.180.129
+ipv4	detect	172.29.86.125
+ipv4_cidr	detect	10.147.27.0/24
+ipv4_cidr	detect	10.147.41.0/24
+ipv4_cidr	detect	10.147.11.0/24
+ipv4_cidr	detect	10.147.73.0/24
+ipv4_cidr	detect	10.147.211.0/24
+ipv4_cidr	detect	10.83.28.0/24
+ipv4_cidr	detect	10.147.154.0/24
+ipv6	detect	fd3c:9a71:2c10::7d1
+ipv6	detect	fd3c:9a71:2666::ed1
+ipv6	detect	fd3c:9a71:13f9::697
+ipv6	detect	fd3c:9a71:f720::b37
+ipv6	detect	fd3c:9a71:c9b5::fcf
+ipv6	detect	fd3c:9a71:e3a0::828
+ipv6	detect	fd3c:9a71:b90e::50
+email	detect	ruadhan.okonkwo@krellmund-logistik.ch
+email	detect	quirin.kestrel@quorvel.local
+email	detect	maelle.faulkner@quorvel.local
+email	detect	joris.faulkner@quorvel.local
+email	detect	anouk.faulkner@krellmund-logistik.ch
+email	detect	henrike.faulkner@quorvel.local
+email	detect	quirin.brightmoor@ostrafen-bank.at
+email	detect	joris.okonkwo@ostrafen-bank.at
+email	detect	henrike.faulkner@vandrelia-group.com
+email	detect	henrike.vandersloot@krellmund-logistik.ch
+email	detect	henrike.marchetti@krellmund-logistik.ch
+email	detect	anouk.faulkner@ostrafen-bank.at
+email	detect	ruadhan.brightmoor@vandrelia-group.com
+email	detect	svea.kestrel@ostrafen-bank.at
+email	detect	osvaldo.oyelaran@vandrelia-group.com
+email	detect	maelle.oyelaran@vandrelia-group.com
+email	detect	osvaldo.okonkwo@quorvel.local
+email	detect	tiberius.ziegenbalg@vandrelia-group.com
+email	detect	quirin.faulkner@vandrelia-group.com
+ad_account	detect	QUORVEL\a.brightmoor5
+ad_account	detect	OSTRAFEN\j.okonkwo4
+ad_account	detect	ZENTROVAX\o.oyelaran2
+ad_account	detect	OSTRAFEN\h.okonkwo7
+ad_account	detect	ZENTROVAX\j.okonkwo5
+ad_account	detect	OSTRAFEN\h.okonkwo8
+ad_account	detect	ZENTROVAX\r.marchetti8
+ad_account	detect	QUORVEL\s.okonkwo2
+ad_account	detect	QUORVEL\o.okonkwo1
+ad_account	detect	OSTRAFEN\m.brightmoor6
+ad_account	detect	ZENTROVAX\l.kestrel8
+ad_account	detect	QUORVEL\j.oyelaran7
+ad_account	detect	QUORVEL\m.ziegenbalg1
+ad_account	detect	ZENTROVAX\s.oyelaran6
+url	detect	https://owa20.krellmund-logistik.ch/api/v2/users
+url	detect	https://vpn1.ostrafen-bank.at/login
+url	detect	https://portal2.krellmund-logistik.ch/api/v2/users
+url	detect	https://vpn3.ostrafen-bank.at/x/y
+url	detect	https://jira4.ostrafen-bank.at/api/v2/users
+url	detect	https://portal5.vandrelia-group.com/x/y
+url	detect	https://owa26.ostrafen-bank.at/api/v2/users
+url	detect	https://wiki7.ostrafen-bank.at/login
+url	detect	https://portal8.quorvel.local/x/y
+url	detect	https://portal9.ostrafen-bank.at/login
+mac	detect	a8:47:63:06:c3:4c
+mac	detect	3d:08:5e:97:f8:29
+mac	detect	7b:19:39:e0:1c:8b
+mac	detect	98:2c:45:a8:28:46
+mac	detect	4e:ef:eb:1e:fa:ab
+secret	detect	Zeder5073!kobalt
+secret	detect	Ostwind6963!quarz
+secret	detect	Kobalt2735!nebel
+secret	detect	Fjord2297!zeder
+secret	detect	Basalt3150!quarz
+secret	detect	Kobalt6491!zeder
+secret	detect	Ostwind1817!ostwind
+secret	detect	Zeder3245!basalt
+secret	detect	Ostwind2708!basalt
+secret	detect	Fjord3167!quarz
+secret	detect	Nebel7232!lumen
+secret	detect	Zeder2759!kobalt
+secret	detect	Kobalt7873!lumen
+secret	detect	Nebel5952!fjord
+hash	detect	dd18bae013db961f92d373ad1c5bb10f
+hash	detect	1c0dc41dc109a258ff3d9a018c410d11
+hash	detect	f6c2d0f3fa3174fb90e765149e0d68c1
+hash	detect	6c19abf6622150226b1de01a23ae8534
+hash	detect	b5bf019e4f53fb64220537e1001d8b1e
+hash	detect	6041a4f1d91b700ede83bb8e3ceba30d
+hash	detect	349c50d32d7f73e2eb22a1feec0d2f54
+hash	detect	07ecef7ec084f48565a31c1e146fb273
+hash	detect	99ff85066befa08f94ca60484541f1c1
+hash	detect	f8464ecedd25c14971421931646aa17a
+username	detect	anouk.marchetti-adm
+username	detect	tiberius.kestrel-adm
+username	detect	maelle.oyelaran-adm
+username	detect	joris.marchetti-adm
+username	detect	henrike.vandersloot-adm
+username	detect	osvaldo.faulkner-adm
+person	seed	Tiberius Okonkwo-Brandt
+person	seed	Maelle Ziegenbalg
+person	seed	Joris Kestrelmann
+person	seed	Henrike Marchetti-Laub
+person	seed	Osvaldo Brightmoor
+person	seed	Quirin Faulkenau
+person	seed	Liesel Vandersloot-Imhof
+person	seed	Ruadhan Oyelaran
+person	seed	Svea Kobaltmeier
+person	seed	Anouk Nebelthau
+person	seed	Bertolt Zederbaum
+person	seed	Cosima Ostwindt
+person	seed	Dragan Lumenstein
+person	seed	Edda Basaltner
+org	seed	Vandrelia Group Holding
+org	seed	Quorvel Pharma GmbH
+org	seed	Ostrafen Privatbank
+org	seed	Zentrovax Systems
+org	seed	Nebelthau Versicherungen
+org	seed	Basaltner Bau AG
+org	seed	Kobaltwerk Nord
+org	seed	Lumenstein Energie
+org	seed	Fjordline Treuhand
+generic	seed	Projekt Eisvogel
+generic	seed	Operation Nachtfalter
+generic	seed	Codename Silberdistel
+generic	seed	Initiative Bernsteinzimmer
+generic	seed	Vorhaben Kranichflug
+hostname	seed	finsrv07
+hostname	seed	hrapp14
+hostname	seed	erpdb22
+hostname	seed	crmgw31
+hostname	seed	paynode05
+username	seed	t.kestrelmann
+username	seed	m.ziegenbalg
+username	seed	j.faulkenau
+username	seed	h.marchetti

@@ -25,7 +25,7 @@ def _load() -> ModuleType:
 
 def _repo(tmp_path: Path) -> Path:
     (tmp_path / "tests/fixtures").mkdir(parents=True)
-    (tmp_path / "tests/fixtures/canaries.txt").write_text("# c\n\nAlpha-Canary-1\n")
+    (tmp_path / "tests/fixtures/canaries.tsv").write_text("# c\n\ngeneric\tseed\tAlpha-Canary-1\n")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)  # noqa: S607
     return tmp_path
 
@@ -43,7 +43,7 @@ def test_leak_detected_case_insensitive_and_not_printed(tmp_path: Path, capsys: 
     assert mod.main(["x", str(root)]) == 1
     out = capsys.readouterr().out  # type: ignore[attr-defined]
     assert "src.py" in out
-    assert "canaries.txt:3" in out
+    assert "canaries.tsv:3" in out
     assert "alpha-canary-1" not in out.lower()
 
 

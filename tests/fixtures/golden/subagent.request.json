@@ -1,0 +1,16 @@
+{
+  "model": "claude-y",
+  "max_tokens": 1000,
+  "system": [
+    {
+      "type": "text",
+      "text": "You are an agent for Claude Code. Notes from the main session: target range 10.66.4.0/24, domain glimmerfield.lan."
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "Search the notes for Odalys Prewitt-Rahn and mail o.prewitt@glimmerfield.lan"
+    }
+  ]
+}

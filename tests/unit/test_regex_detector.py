@@ -54,6 +54,8 @@ POSITIVE = [
     ("secret", "mysql -u root -pS3cret db", "S3cret"),
     ("secret", "secretsdump.py ACME/j.doe:Summer2024!@10.0.0.5", "Summer2024!"),
     ("secret", "https://bob:t0ps3cret@git.acme-corp.com/x", "t0ps3cret"),
+    ("secret", "SMB 10.0.0.5 445 DC01 [+] ACME\\j.doe:Summer2024! (Pwn3d!)", "Summer2024!"),
+    ("hash", "SMB 10.0.0.5 445 DC01 [+] ACME\\j.doe:64f12cddaa88057e06a81b54e73b949b", "64f12cddaa88057e06a81b54e73b949b"),
     ("secret", "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcDEF_123-x", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcDEF_123-x"),
     ("secret", "key AKIAABCDEFGHIJKLMNOP", "AKIAABCDEFGHIJKLMNOP"),
     ("secret", "AIzaSyA1234567890abcdefghijklmnopqrstuv", "AIzaSyA1234567890abcdefghijklmnopqrstuv"),

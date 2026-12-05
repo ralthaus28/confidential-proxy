@@ -1,0 +1,43 @@
+{
+  "model": "claude-x",
+  "max_tokens": 32000,
+  "stream": true,
+  "system": [
+    {
+      "type": "text",
+      "text": "x-anthropic-billing-header: cc_version=2.1.337.abc; cc_entrypoint=cli; cch=00000;"
+    },
+    {
+      "type": "text",
+      "text": "You are Claude Code.\n<env>\nWorking directory: /home/tester/work/h0001\nIs directory a git repo: Yes\nPlatform: linux\nToday's date: 2026-12-05\n</env>\nThe customer is ORG-01; contact PERSON-0001.",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    },
+    {
+      "type": "text",
+      "text": "Note from confidential-proxy: identifiers in this conversation (hosts, IP addresses, domains, user accounts, organisations, people, secrets) are consistent pseudonyms, for example h0007.org03.invalid, 240.0.7.5, ORG03\\user0012 or SECRET-0005. They are translated back to real values locally. Reproduce them exactly as written, including in commands, file paths and tool calls; do not alter their spelling, expand them or guess the real values."
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "<system-reminder>cwd is /home/tester/work/h0001</system-reminder>"
+        },
+        {
+          "type": "text",
+          "text": "Check h0002.org01.invalid and 240.0.1.20 please.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "user_id": "user_abc123_account__session_0f0f"
+  }
+}

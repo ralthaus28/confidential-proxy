@@ -182,6 +182,9 @@ _TOKEN_RES: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"),  # Anthropic
     re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9]{32,}\b"),  # OpenAI-style
 )
+# netexec/crackmapexec success lines: "[+] DOMAIN\user:Password (Pwn3d!)" or ":<NT hash>".
+_NXC_CRED_RE = re.compile(r"\[\+\]\s+[^\s\\]+\\[^\s:\\]+:(?P<v>[^\s]+)")
+_HEX32 = re.compile(r"^[0-9A-Fa-f]{32}$")
 _URL_CRED_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://(?P<u>[^:/@\s]+):(?P<p>[^@/\s]+)@")
 
 _TOOLS = (
@@ -376,6 +379,9 @@ class RegexDetector:
         for rx in _TOKEN_RES:
             for m in rx.finditer(text):
                 yield m.start(), m.end(), "secret"
+        for m in _NXC_CRED_RE.finditer(text):
+            value = m.group("v")
+            yield m.start("v"), m.end("v"), "hash" if _HEX32.match(value) else "secret"
         for m in _URL_CRED_RE.finditer(text):
             yield m.start("u"), m.end("u"), "username"
             yield m.start("p"), m.end("p"), "secret"
