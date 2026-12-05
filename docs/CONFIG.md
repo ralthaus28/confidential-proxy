@@ -21,7 +21,7 @@ defaults apply. Unknown keys and invalid values make `cproxy serve` refuse to st
 |---|---|
 | `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Outbound proxy for the upstream connection (FR-P-17). |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR` | Custom CA bundle for the upstream connection. TLS verification cannot be turned off. |
-| `CPROXY_UNSAFE_PASSTHROUGH=1` | **Milestone M1 only, synthetic data only.** Forwards `/v1/messages` and `count_tokens` bodies without sanitization. Without it, these endpoints answer `503` and nothing is sent (D-23). Removed in M3. |
+| `CPROXY_VAULT_PASSPHRASE` | Passphrase for passphrase-protected vaults (`engagement create --passphrase`, or keyring fallback). Without it, `cproxy serve` prompts at startup when stdin is a terminal; with `vault.unlock: lazy` it is required. |
 
 ## Header policy
 
@@ -52,6 +52,7 @@ carries `x-cp-request-id` for correlation with the proxy log.
 | `policies.count_tokens` | `sanitize` | `sanitize` or `reject` for `/v1/messages/count_tokens` (FR-P-02). |
 | `policies.model_notice` | `true` | Append the constant pseudonym notice as the last system block (FR-S-13). |
 | `policies.forward_hint_headers` | `false` | Forward `x-claude-code-*` headers (FR-P-09). |
+| `policies.attribution_pattern` | `^x-anthropic-billing-header:` | Regex; a first system block whose text matches is forwarded byte-identical (FR-S-04). `null` sanitizes it like any other block. |
 | `detectors.regex.enabled` | `true` | Regex detector (FR-D-03). |
 | `detectors.regex.extra_patterns` | `[]` | List of `{pattern, type, name?}` (FR-D-04). `type` is one of the pseudonym types below. |
 | `detectors.ner.enabled` | `false` | NER detector; needs the `[ner]` extra (D-19). |
@@ -66,7 +67,7 @@ carries `x-cp-request-id` for correlation with the proxy log.
 | `detectors.llm.chunk_tokens` | `2000` | ≥ 1. |
 | `detectors.llm.overlap_tokens` | `200` | Must be smaller than `chunk_tokens`. |
 | `detectors.llm.on_error` | `block` | `block` (fail closed) or `degrade` (D-14). |
-| `pseudonyms.ipv4_pool` | `240.0.0.0/4` | Pool for IPv4 pseudonyms; at least a /16. |
+| `pseudonyms.ipv4_pool` | `240.0.0.0/4` | Pool for IPv4 pseudonyms; at least a /16. Lower half: hosts and /24s; upper half: networks larger than /24 (D-33). |
 | `pseudonyms.ipv4_keep_host_octet` | `true` | Keep the last octet (D-09). |
 | `pseudonyms.domain_suffix` | `invalid` | Suffix for pseudo domains (D-10). |
 | `pseudonyms.alias_short_hostnames` | `true` | Register short-hostname and NetBIOS aliases (D-18). |
@@ -75,7 +76,12 @@ carries `x-cp-request-id` for correlation with the proxy log.
 | `allowlist.patterns` | `[]` | Regular expressions never replaced. |
 | `audit.capture_sanitized_bodies` | `true` | Store sanitized bodies as sent upstream (FR-A-03). |
 | `audit.retention_days` | `30` | Retention for captures and audit files. |
-| `vault.unlock` | `startup` | `startup` or `lazy`: when vault keys are unlocked (FR-E-04). |
+| `vault.unlock` | `startup` | `startup` or `lazy`: when vault keys are unlocked (FR-E-04). A locked vault rejects its requests with `503`. |
+| `vault.data_dir` | `$XDG_DATA_HOME/confidential-proxy` | Engagement directories (`<data_dir>/<engagement>/vault.db`, mode 0700/0600). |
+
+The four structural `pseudonyms.*` settings (`ipv4_pool`, `ipv4_keep_host_octet`,
+`domain_suffix`, `alias_short_hostnames`) are stored in each vault when the engagement is
+created and cannot change afterwards (D-36). `pseudonyms.restore` applies at runtime.
 
 Pseudonym types: `ipv4`, `ipv4_cidr`, `ipv6`, `domain`, `hostname`, `url`, `email`, `upn`,
 `ad_account`, `username`, `org`, `person`, `mac`, `secret`, `hash`, `blob`, `generic`.

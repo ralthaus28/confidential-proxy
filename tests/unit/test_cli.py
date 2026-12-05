@@ -30,9 +30,6 @@ def test_version() -> None:
 @pytest.mark.parametrize(
     "argv",
     [
-        ["engagement", "create", "demo"],
-        ["engagement", "list"],
-        ["engagement", "destroy", "demo"],
         ["engagement", "export", "demo"],
         ["engagement", "import", "demo"],
         ["seed", "add", "demo", "--type", "ipv4", "192.0.2.1"],
@@ -83,3 +80,42 @@ def test_serve_runs_uvicorn_with_config(tmp_path: Path, monkeypatch: pytest.Monk
             "proxy_headers": False,
         }
     ]
+
+
+def test_engagement_lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # FR-V-11
+    import confidential_proxy.vault.store as store_mod
+    from confidential_proxy.vault.keys import KdfParams
+
+    monkeypatch.setattr(store_mod, "DEFAULT_KDF", KdfParams(n=2**10))
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(f"vault: {{ data_dir: '{tmp_path / 'data'}' }}\n", encoding="utf-8")
+    monkeypatch.setenv("CPROXY_VAULT_PASSPHRASE", "a long enough passphrase")
+    result = runner.invoke(
+        cli.app, ["engagement", "create", "demo", "-c", str(cfg), "--passphrase"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "passphrase" in result.output
+    assert runner.invoke(cli.app, ["engagement", "create", "demo", "-c", str(cfg)]).exit_code == 3
+    assert (
+        runner.invoke(cli.app, ["engagement", "create", "Bad/Name", "-c", str(cfg)]).exit_code == 3
+    )
+    listed = runner.invoke(cli.app, ["engagement", "list", "-c", str(cfg)])
+    assert listed.output.strip() == "demo\tpassphrase"
+    destroyed = runner.invoke(cli.app, ["engagement", "destroy", "demo", "-c", str(cfg), "--yes"])
+    assert destroyed.exit_code == 0
+    assert not (tmp_path / "data" / "demo").exists()
+    assert runner.invoke(cli.app, ["engagement", "list", "-c", str(cfg)]).output == ""
+
+
+def test_engagement_create_uses_keyring(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.vault_helpers import use_memory_keyring
+
+    backend = use_memory_keyring()
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(f"vault: {{ data_dir: '{tmp_path / 'data'}' }}\n", encoding="utf-8")
+    result = runner.invoke(cli.app, ["engagement", "create", "kr", "-c", str(cfg)])
+    assert result.exit_code == 0, result.output
+    assert "(keyring)" in result.output
+    assert len(backend.data) == 1
+    runner.invoke(cli.app, ["engagement", "destroy", "kr", "-c", str(cfg), "--yes"])
+    assert backend.data == {}

@@ -2,7 +2,7 @@
 
 Request flow for content-bearing endpoints (FR-S-01):
 token check -> engagement -> body decode -> sanitizer (fail closed) -> upstream ->
-relay (JSON or SSE, restore hook arrives in M2).
+restore (JSON or SSE, ``/v1/messages`` 2xx only; errors are forwarded verbatim, FR-P-11).
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 import hmac
 import json
 import logging
-import os
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -25,17 +24,24 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from confidential_proxy.config import Config
-from confidential_proxy.engagement import ENGAGEMENT_HEADER, EngagementError, resolve_engagement
-from confidential_proxy.restore.sse import SseParser
+from confidential_proxy.engagement import (
+    ENGAGEMENT_HEADER,
+    EngagementError,
+    Engagements,
+    resolve_engagement,
+)
+from confidential_proxy.restore.json import restore_message
+from confidential_proxy.restore.sse import SseParser, SseRestorer
 from confidential_proxy.sanitize.pipeline import (
     Endpoint,
     PipelineBlocked,
     RequestContext,
     Sanitizer,
+    VaultSanitizer,
     sanitize_or_block,
-    select_sanitizer,
 )
 from confidential_proxy.upstream import create_client, request_headers, response_headers
+from confidential_proxy.vault.matcher import VaultMatcher
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +81,7 @@ def anthropic_error(
 class _State:
     config: Config
     sanitizer: Sanitizer
+    engagements: Engagements
     client: httpx.AsyncClient | None = None
     reported_dropped: set[str] | None = None
 
@@ -149,7 +156,8 @@ async def _content_endpoint(request: Request, endpoint: Endpoint) -> Response:
         return anthropic_error(
             exc.status, error_type, f"blocked by confidential-proxy: {exc.reason}", rid
         )
-    return await _forward(request, st, rid, sanitized, engagement)
+    matcher = sanitized.matcher if endpoint == "messages" else None
+    return await _forward(request, st, rid, sanitized.body, engagement, matcher)
 
 
 async def models(request: Request) -> Response:
@@ -172,7 +180,12 @@ async def _guarded_passthrough(request: Request) -> Response:
 
 
 async def _forward(
-    request: Request, st: _State, rid: str, body: bytes, engagement: str | None
+    request: Request,
+    st: _State,
+    rid: str,
+    body: bytes,
+    engagement: str | None,
+    matcher: VaultMatcher | None = None,
 ) -> Response:
     assert st.client is not None, "lifespan did not start"  # noqa: S101 - programming error
     started = time.monotonic()
@@ -206,8 +219,9 @@ async def _forward(
     )
 
     content_type = resp.headers.get("content-type", "")
+    restore = matcher if 200 <= resp.status_code < 300 else None
     if content_type.startswith("text/event-stream"):
-        streaming = StreamingResponse(_relay_sse(resp, rid), status_code=resp.status_code)
+        streaming = StreamingResponse(_relay_sse(resp, rid, restore), status_code=resp.status_code)
         streaming.raw_headers = out_headers
         return streaming
 
@@ -220,22 +234,43 @@ async def _forward(
         )
     finally:
         await resp.aclose()
+    if restore is not None and content_type.startswith("application/json"):
+        content = _restore_json(content, restore, rid)
     plain = Response(content, status_code=resp.status_code)
     plain.raw_headers = [*out_headers, (b"content-length", str(len(content)).encode())]
     return plain
 
 
-async def _relay_sse(resp: httpx.Response, rid: str) -> AsyncIterator[bytes]:
-    """Relay complete SSE events as soon as they arrive (FR-P-12).
+def _restore_json(content: bytes, matcher: VaultMatcher, rid: str) -> bytes:
+    """FR-R-04: restore a non-streaming response; unparseable bodies pass unchanged."""
+    try:
+        message = json.loads(content)
+    except (ValueError, UnicodeDecodeError):
+        log.warning("request %s: response body not JSON; not restored", rid)
+        return content
+    if not isinstance(message, dict):
+        return content
+    restored = restore_message(message, matcher)
+    return json.dumps(restored, ensure_ascii=False, separators=(",", ":")).encode()
 
-    M1 relays events unchanged; M2 adds restoration per event (FR-R-05).
-    """
+
+async def _relay_sse(
+    resp: httpx.Response, rid: str, matcher: VaultMatcher | None
+) -> AsyncIterator[bytes]:
+    """Relay SSE events as soon as they are complete (FR-P-12), restoring them (FR-R-05)."""
     parser = SseParser()
+    restorer = SseRestorer(matcher) if matcher is not None else None
     try:
         async for chunk in resp.aiter_bytes():
             events = parser.feed(chunk)
-            if events:
+            if not events:
+                continue
+            if restorer is None:
                 yield b"".join(e.raw for e in events)
+            else:
+                out = b"".join(frame for e in events for frame in restorer.process(e))
+                if out:
+                    yield out
         tail = parser.pending()
         if tail.strip():
             log.warning("request %s: upstream stream ended inside an event", rid)
@@ -271,17 +306,31 @@ async def _http_exception(request: Request, exc: Exception) -> Response:
     return anthropic_error(exc.status_code, "api_error", "request rejected")
 
 
-def create_app(config: Config, sanitizer: Sanitizer | None = None) -> Starlette:
-    """Build the app. Without an explicit sanitizer, it is chosen from the environment (D-23)."""
-    state = _State(config=config, sanitizer=sanitizer or select_sanitizer(os.environ))
+def create_app(
+    config: Config,
+    *,
+    engagements: Engagements | None = None,
+    sanitizer: Sanitizer | None = None,
+) -> Starlette:
+    engagements = engagements or Engagements(config)
+    state = _State(
+        config=config,
+        sanitizer=sanitizer or VaultSanitizer(config, engagements),
+        engagements=engagements,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
+        if config.vault.unlock == "startup":
+            locked = engagements.unlock_all()  # FR-E-04
+            for name in locked:
+                log.warning("engagement %s is locked; its requests will be rejected", name)
         state.client = create_client(config)
         try:
             yield
         finally:
             await state.client.aclose()
+            engagements.close()
 
     routes = [
         Route("/healthz", healthz, methods=["GET"]),

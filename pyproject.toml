@@ -16,7 +16,10 @@ classifiers = [
 # M0 dependencies only. Vault/matching deps (pyahocorasick, cryptography,
 # keyring) are added in M2, NER extras in M4. See CLAUDE.md "Things to avoid".
 dependencies = [
+    "cryptography>=44",
     "httpx>=0.28",
+    "keyring>=25",
+    "pyahocorasick>=2.1",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "pyyaml>=6.0",
@@ -52,13 +55,17 @@ extend-exclude = ["*.md"]
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PT", "TID"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "S105", "S106", "PT018"]
 
 [tool.mypy]
 strict = true
 python_version = "3.12"
 plugins = ["pydantic.mypy"]
 files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["ahocorasick"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

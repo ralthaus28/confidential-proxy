@@ -1,9 +1,10 @@
-"""M1 pass-through proxy against the mock upstream (FR-P-*, FR-E-01/02, FR-C-06, T-04, T-07)."""
+"""Proxy against the mock upstream (FR-P-*, FR-E-01..04, FR-C-06, T-04, T-07)."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -11,11 +12,9 @@ import pytest
 
 from confidential_proxy.app import create_app
 from confidential_proxy.config import Config
-from confidential_proxy.sanitize.pipeline import (
-    Sanitizer,
-    UnavailableSanitizer,
-    UnsafePassthroughSanitizer,
-)
+from confidential_proxy.engagement import Engagements
+from confidential_proxy.sanitize.pipeline import Sanitizer
+from confidential_proxy.vault.keys import KdfParams
 from tests.mock_upstream import (
     Disconnect,
     Gate,
@@ -42,16 +41,47 @@ def upstream() -> Iterator[tuple[MockUpstream, str]]:
         yield mock, url
 
 
+PASS = "integration test passphrase"
+
+
 @pytest.fixture
-def make_proxy(upstream: tuple[MockUpstream, str]) -> Iterator[ProxyFactory]:
-    """Start a proxy against the mock upstream; returns an httpx client bound to it."""
+def make_proxy(
+    upstream: tuple[MockUpstream, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[ProxyFactory]:
+    """Start a proxy against the mock upstream; returns an httpx client bound to it.
+
+    Engagement ``demo`` exists (passphrase vault, empty unless seeded via ``seed``).
+    """
+    import confidential_proxy.vault.store as store_mod
+
+    monkeypatch.setattr(store_mod, "DEFAULT_KDF", KdfParams(n=2**10))
     stack: list[Any] = []
 
-    def factory(sanitizer: Sanitizer | None = None, **overrides: Any) -> httpx.Client:
-        data: dict[str, Any] = {"upstream": {"base_url": upstream[1], "timeout_s": 5}}
-        data.update(overrides)
+    def factory(
+        sanitizer: Sanitizer | None = None,
+        seed: list[tuple[str, str]] | None = None,
+        passphrases: dict[str, str] | None = None,
+        **overrides: Any,
+    ) -> httpx.Client:
+        data: dict[str, Any] = {
+            "upstream": {"base_url": upstream[1], "timeout_s": 5},
+            "vault": {"data_dir": str(tmp_path / "data")},
+            "policies": {"model_notice": False},
+        }
+        for key, value in overrides.items():
+            data[key] = {**data[key], **value} if isinstance(data.get(key), dict) else value
         cfg = Config(**data)
-        cm = serve_in_thread(create_app(cfg, sanitizer=sanitizer or UnsafePassthroughSanitizer()))
+        setup = Engagements(cfg, passphrases={"demo": PASS})
+        if not setup.exists("demo"):
+            setup.create("demo", passphrase=PASS)
+        vault = setup.open("demo")
+        for etype, value in seed or []:
+            vault.add(etype, value)  # type: ignore[arg-type]
+        setup.close()
+        engagements = Engagements(
+            cfg, passphrases={"demo": PASS} if passphrases is None else passphrases
+        )
+        cm = serve_in_thread(create_app(cfg, engagements=engagements, sanitizer=sanitizer))
         url = cm.__enter__()
         stack.append(cm)
         client = httpx.Client(base_url=url, timeout=10)
@@ -78,7 +108,7 @@ def mock(upstream: tuple[MockUpstream, str]) -> MockUpstream:
 # --- non-streaming -------------------------------------------------------------------------
 
 
-def test_messages_forwarded_verbatim(
+def test_messages_forwarded_without_findings_unchanged(
     proxy: httpx.Client, upstream: tuple[MockUpstream, str]
 ) -> None:  # FR-P-01, FR-P-06, FR-P-07, FR-P-08, FR-P-10
     mock(upstream).enqueue(
@@ -113,7 +143,7 @@ def test_messages_forwarded_verbatim(
 
     [rec] = mock(upstream).received
     assert (rec.method, rec.path, rec.query) == ("POST", "/v1/messages", "beta=true")
-    assert rec.body == BODY  # byte-identical (unsafe pass-through)
+    assert json.loads(rec.body) == json.loads(BODY)  # nothing to replace, notice disabled
     assert rec.header("authorization") == ["Bearer sk-ant-oat01-SYNTHETIC"]
     assert rec.header("anthropic-beta") == ["oauth-2025-04-20,future-beta-2099"]
     assert rec.header("anthropic-version") == ["2023-06-01"]
@@ -197,14 +227,32 @@ def test_gzip_upstream_body_is_decoded(
 # --- fail closed / request validation ------------------------------------------------------
 
 
-def test_without_sanitizer_nothing_is_forwarded(
+def test_unsafe_passthrough_flag_is_gone(
+    make_proxy: ProxyFactory, upstream: tuple[MockUpstream, str], monkeypatch: pytest.MonkeyPatch
+) -> None:  # D-31
+    monkeypatch.setenv("CPROXY_UNSAFE_PASSTHROUGH", "1")
+    client = make_proxy(seed=[("hostname", "dc01.example-canary.lan")])
+    body = json.dumps({"messages": [{"role": "user", "content": "dc01.example-canary.lan"}]})
+    client.post("/v1/messages", content=body, headers=ENGAGEMENT)
+    assert b"dc01" not in mock(upstream).received[0].body
+
+
+def test_unknown_engagement_rejected(
+    proxy: httpx.Client, upstream: tuple[MockUpstream, str]
+) -> None:  # FR-E-03
+    resp = proxy.post("/v1/messages", content=BODY, headers={"x-cp-engagement": "nope"})
+    assert resp.status_code == 400
+    assert resp.json()["error"]["message"].endswith("unknown_engagement")
+    assert mock(upstream).received == []
+
+
+def test_locked_vault_rejected(
     make_proxy: ProxyFactory, upstream: tuple[MockUpstream, str]
-) -> None:  # golden rule 1, D-23
-    client = make_proxy(sanitizer=UnavailableSanitizer())
-    for path in ("/v1/messages", "/v1/messages/count_tokens"):
-        resp = client.post(path, content=BODY, headers=ENGAGEMENT)
-        assert resp.status_code == 503
-        assert resp.json()["error"]["message"].endswith("no_sanitizer")
+) -> None:  # FR-E-04, T-07
+    client = make_proxy(passphrases={}, vault={"unlock": "lazy"})
+    resp = client.post("/v1/messages", content=BODY, headers=ENGAGEMENT)
+    assert resp.status_code == 503
+    assert resp.json()["error"]["message"].endswith("vault_locked")
     assert mock(upstream).received == []
 
 
@@ -385,3 +433,181 @@ def test_streamed_upstream_error_status_forwarded(
     resp = proxy.post("/v1/messages", content=BODY, headers=ENGAGEMENT)
     assert resp.status_code == 529
     assert resp.json() == body
+
+
+# --- M2: sanitize and restore end to end -----------------------------------------------------
+
+SEEDS = [
+    ("hostname", "dc01.example-canary.lan"),
+    ("ipv4", "10.77.12.44"),
+    ("ad_account", "EXAMPLE-CANARY\\J.Doe"),
+]
+
+
+def _pseudo(tmp_path: Path, value_type: str, value: str) -> str:
+    cfg = Config(vault={"data_dir": str(tmp_path / "data")})
+    eng = Engagements(cfg, passphrases={"demo": PASS})
+    entry = eng.open("demo").lookup(value_type, value)  # type: ignore[arg-type]
+    eng.close()
+    assert entry is not None
+    return entry.pseudonym
+
+
+def test_request_sanitized_and_json_response_restored(
+    make_proxy: ProxyFactory,
+    upstream: tuple[MockUpstream, str],
+    tmp_path: Path,
+    canaries: list[str],
+) -> None:  # FR-S-01, FR-R-04
+    client = make_proxy(seed=SEEDS, policies={"model_notice": True})
+    host = _pseudo(tmp_path, "hostname", "dc01.example-canary.lan")
+    ad = _pseudo(tmp_path, "ad_account", "EXAMPLE-CANARY\\J.Doe")
+    mock(upstream).enqueue(
+        JsonReply(
+            {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": f"{host} is up"},
+                    {
+                        "type": "tool_use",
+                        "id": "t1",
+                        "name": "Bash",
+                        "input": {"command": f"ssh {ad}@{host}"},
+                    },
+                ],
+                "usage": {"input_tokens": 3},
+            }
+        )
+    )
+    body = json.dumps(
+        {
+            "model": "claude-x",
+            "system": [{"type": "text", "text": "cwd /work"}],
+            "messages": [
+                {"role": "user", "content": "check dc01.example-canary.lan and 10.77.12.44"}
+            ],
+        }
+    )
+    resp = client.post("/v1/messages", content=body, headers=ENGAGEMENT)
+    assert resp.status_code == 200
+    sent = mock(upstream).received[0].body
+    for real in (b"dc01", b"example-canary", b"10.77.12.44"):
+        assert real not in sent
+    assert json.loads(sent)["system"][-1]["text"].startswith("Note from confidential-proxy")
+    out = resp.json()
+    assert out["content"][0]["text"] == "dc01.example-canary.lan is up"
+    assert (
+        out["content"][1]["input"]["command"] == "ssh EXAMPLE-CANARY\\J.Doe@dc01.example-canary.lan"
+    )
+    assert out["usage"] == {"input_tokens": 3}
+
+
+def test_streamed_response_restored(
+    make_proxy: ProxyFactory, upstream: tuple[MockUpstream, str], tmp_path: Path
+) -> None:  # FR-R-05, T-04
+    client = make_proxy(seed=SEEDS)
+    host = _pseudo(tmp_path, "hostname", "dc01.example-canary.lan")
+    ad = _pseudo(tmp_path, "ad_account", "EXAMPLE-CANARY\\J.Doe")
+    gate = Gate()
+    text = f"Host {host} found"
+    tool_json = json.dumps({"user": ad})
+    steps: list[Any] = [
+        sse("message_start", {"type": "message_start", "message": {"id": "m", "content": []}}),
+        sse(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "text", "text": ""},
+            },
+        ),
+        *[
+            sse(
+                "content_block_delta",
+                {
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": text[i : i + 3]},
+                },
+            )
+            for i in range(0, len(text), 3)
+        ],
+        sse("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        sse(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 1,
+                "content_block": {"type": "tool_use", "id": "t", "name": "x", "input": {}},
+            },
+        ),
+        sse(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": {"type": "input_json_delta", "partial_json": tool_json[:7]},
+            },
+        ),
+        sse("ping", {"type": "ping"}),
+        gate,
+        sse(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": {"type": "input_json_delta", "partial_json": tool_json[7:]},
+            },
+        ),
+        sse("content_block_stop", {"type": "content_block_stop", "index": 1}),
+        sse("message_stop", {"type": "message_stop"}),
+    ]
+    mock(upstream).enqueue(SseReply(steps))
+    with client.stream("POST", "/v1/messages", content=BODY, headers=ENGAGEMENT) as resp:
+        it = resp.iter_raw()
+        buf = bytearray()
+        # ping arrives while the tool-call block is held back (FR-P-12)
+        while b"event: ping" not in buf:
+            buf.extend(next(it))
+        gate.open()
+        buf.extend(b"".join(it))
+    events = [
+        json.loads(e.split(b"data: ", 1)[1]) for e in bytes(buf).split(b"\n\n") if b"data: " in e
+    ]
+    text_out = "".join(
+        e["delta"]["text"] for e in events if e["type"] == "content_block_delta" and e["index"] == 0
+    )
+    assert text_out == "Host dc01.example-canary.lan found"
+    [tool] = [e for e in events if e["type"] == "content_block_delta" and e["index"] == 1]
+    assert json.loads(tool["delta"]["partial_json"]) == {"user": "EXAMPLE-CANARY\\J.Doe"}
+
+
+def test_error_and_count_tokens_responses_not_restored(
+    make_proxy: ProxyFactory, upstream: tuple[MockUpstream, str], tmp_path: Path
+) -> None:  # FR-P-11
+    client = make_proxy(seed=SEEDS)
+    host = _pseudo(tmp_path, "hostname", "dc01.example-canary.lan")
+    err = {"type": "error", "error": {"type": "invalid_request_error", "message": host}}
+    mock(upstream).enqueue(JsonReply(err, status=400), JsonReply({"input_tokens": 1, "x": host}))
+    assert client.post("/v1/messages", content=BODY, headers=ENGAGEMENT).json() == err
+    resp = client.post("/v1/messages/count_tokens", content=BODY, headers=ENGAGEMENT)
+    assert resp.json() == {"input_tokens": 1, "x": host}
+    sent = mock(upstream).received[1].body
+    assert json.loads(sent)["messages"] == json.loads(BODY)["messages"]
+
+
+def test_vault_changes_picked_up_without_restart(
+    make_proxy: ProxyFactory, upstream: tuple[MockUpstream, str], tmp_path: Path
+) -> None:  # FR-S-07
+    client = make_proxy()
+    body = json.dumps({"messages": [{"role": "user", "content": "k.vandersloot"}]})
+    client.post("/v1/messages", content=body, headers=ENGAGEMENT)
+    assert b"k.vandersloot" in mock(upstream).received[0].body
+    cfg = Config(vault={"data_dir": str(tmp_path / "data")})
+    eng = Engagements(cfg, passphrases={"demo": PASS})
+    eng.open("demo").add("username", "k.vandersloot")
+    eng.close()
+    client.post("/v1/messages", content=body, headers=ENGAGEMENT)
+    assert b"k.vandersloot" not in mock(upstream).received[1].body

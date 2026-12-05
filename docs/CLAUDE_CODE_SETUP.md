@@ -1,17 +1,18 @@
 # Using confidential-proxy with Claude Code
 
-> **Milestone M1:** the proxy relays traffic but does not sanitize yet. Use it only with
-> synthetic data, in a throwaway directory, until version 0.1.0 (M3).
+> **Milestone M2:** the proxy replaces values stored in the engagement vault, but values
+> cannot be seeded and nothing is detected yet (M3). Use it only with synthetic data, in a
+> throwaway directory, until version 0.1.0 (M3).
 
-## 1. Start the proxy
+## 1. Create an engagement and start the proxy
 
 ```bash
+uv run cproxy engagement create demo      # key in the OS keyring; --passphrase to use one
 uv run cproxy serve --config config.yaml
 ```
 
-Set `default_engagement`, or send the `x-cp-engagement` header (below). For M1 testing,
-also set `CPROXY_UNSAFE_PASSTHROUGH=1` in the proxy's environment. Without it, the proxy
-refuses every `/v1/messages` request with `503` (D-23).
+Requests must name an existing engagement through the `x-cp-engagement` header (below) or
+`default_engagement`. Unknown engagements are rejected with `400`, locked vaults with `503`.
 
 ## 2. Point Claude Code at the proxy
 
@@ -53,7 +54,8 @@ printf 'demo file for the proxy test\n' > notes.txt
 Proxy terminal:
 
 ```bash
-CPROXY_UNSAFE_PASSTHROUGH=1 CPROXY_DEFAULT_ENGAGEMENT=demo uv run cproxy serve
+uv run cproxy engagement create demo
+CPROXY_DEFAULT_ENGAGEMENT=demo uv run cproxy serve
 ```
 
 Claude Code terminal, logged in with Pro/Max, `ANTHROPIC_BASE_URL` set as above:
