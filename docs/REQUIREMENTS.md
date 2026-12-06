@@ -4,7 +4,7 @@
 |---|---|
 | Document | Software Requirements Specification (SRS) |
 | Version | 0.1 (draft for implementation start) |
-| Status | Decisions D-01 to D-42 fixed (see section 12) |
+| Status | Decisions D-01 to D-48 fixed (see section 12) |
 | Audience | Maintainers, contributors, Claude Code sessions working on this repo |
 
 Keywords **MUST**, **MUST NOT**, **SHOULD**, **MAY** follow RFC 2119.
@@ -437,8 +437,8 @@ Command name `cproxy` (D-16). Minimum set:
 | M1 | Transparent pass-through proxy (all FR-P), SSE relay, header policy | Claude Code (Pro login) works through the proxy. **No real data before M3.** |
 | M2 | Vault (encryption, normalization, allocator, aliases), vault-exact detector, walker, replace, restore JSON + SSE, block cache | T-01, T-02 green |
 | M3 | Regex detectors, allowlist, post-check, fail-closed paths, audit log, `seed`/`scan`/`vault`/`allow` CLI | T-03, T-04, T-05, T-07 green → **first usable version (0.1.0)** |
-| M4 | NER detector (extra), thresholds | T-08 baseline |
-| M5 | LLM checker, chunking, persisted detector cache, `review` CLI | T-08 with LLM, latency numbers documented |
+| M4 | NER detector (extra), thresholds, persisted detection cache (D-46) | T-08 baseline |
+| M5 | LLM checker, chunking, LLM results in the persisted cache, `review` CLI | T-08 with LLM, latency numbers documented |
 | M6 | Images/documents policy, base64 scanning, thinking verification, `doctor`, Docker, docs, seed-source plugin API + CherryTree reference plugin (separate repo) | **1.0.0** DoD (section 9) |
 
 ## 12. Decision log
@@ -477,6 +477,11 @@ Command name `cproxy` (D-16). Minimum set:
 | D-40 | **Command-line secrets:** values after `--password`, `--pass`, `--pwd`, `-hashes`, `-aesKey` anywhere; `-p`/`-P`/`-w`/`-H`, `-U user%pass`, `/p:` only when the line invokes a known credential tool (netexec/nxc/crackmapexec, impacket scripts, evil-winrm, smbclient, rpcclient, xfreerdp, sqlcmd, mysql, ldapsearch, hydra, certipy, bloodhound-python, kerbrute). `nmap -p` is untouched | Port flags must survive; credentials in tool commands must not leak. |
 | D-41 | **M3 mechanics.** (1) New findings are allocated in a first pass over the whole body; the body is then sanitized with the refreshed vault, so a value first seen late in a request is also replaced earlier in it. (2) Text inside a pseudonym namespace (`.invalid`, pool ranges, `02:00:00` MACs, `SECRET-NNNN`-style tokens) is never a finding. (3) Post-check = vault-exact + regex; any remaining hit blocks the request (422). (4) Audit JSONL per engagement and day under `$XDG_STATE_HOME/confidential-proxy/<engagement>/audit/`, sanitized captures gzip-compressed under `captures/`, both pruned after `retention_days`; a log filter masks vault values in log records. (5) `seed import` reads TXT (`value` or `type: value`), CSV (`type,value`) and YAML (`[{type, value}]` or `{type: [values]}`); untyped values are typed by the detectors, else `generic`. (6) `scan` and `vault list` print real values only with `--reveal`; `scan` never writes. (7) `engagement export/import` uses one encrypted file protected by its own passphrase. (8) T-05 seeds canaries of types no M3 detector can find (persons, organisations, bare short names) and leaves regex-detectable canaries unseeded. (9) Consequence of (2) and FR-S-09: text that is an issued pseudonym or lies in a pseudonym namespace is never allocated, so FR-V-07's "block on collision" can only trigger through seeding (which refuses such values) | Recorded at the start of M3. |
 | D-42 | **M3 implementation details.** netexec success lines (`[+] DOMAIN\user:secret`) yield the secret (or NT hash); `-u`/`/u:`/`-U user%pass` on credential-tool lines yield usernames (well-known accounts excepted). `cproxy allow` on a value not yet in the vault stores only that value (pseudonym `ALLOWED-NNNN`, no parents or aliases); allowlisted values mask overlapping matches like pseudonyms do. More generic host labels (`build`, `ci`, `backup`, `db`, …) never become bare aliases. Regex scanning is triggered by literals (`.`, `@`, `\`, keywords) and results are memoized per request; block hashes use `marshal` format 2 and cached blocks keep their JSON encoding. Measured (1.1 MB / ~200k tokens, 464 entries): warm 27 ms, fully new content 1.6 s | NFR-05; real tool output. |
+| D-43 | **NER backend:** GLiNER (`urchade/gliner_multi_pii-v1`, English and German) is the default; Presidio stays a configurable alternative. `cproxy ner download` fetches the model once into the data directory; the proxy loads it strictly offline (no Hugging Face access at runtime, FR-P-18) and refuses to enable NER if the model is missing | Best name recall for EN/DE; network access only on an explicit user command. |
+| D-44 | **`location` type** (resolves Q-03): new pseudonym type `location`, format `LOC-NNNN`, restorable by default. NER detects `person` and `org` by default; `location` is opt-in via `detectors.ner.types` | City and site names in tool output are rarely confidential and often noise. |
+| D-45 | **NER scope:** NER runs only on prose-like strings (user prompts, assistant text, tool results with mostly words and low symbol density), not on code, JSON or tabular tool output, where the vault and regex detectors cover hosts, IPs and accounts | NER mislabels code identifiers and product names as persons or organisations. |
+| D-46 | **Persisted detection cache** (FR-D-13) moves from M5 to M4: "block scanned and its findings stored", per engagement, content hash and detector-set version, persisted in the vault DB, so a proxy restart does not rescan a long session with NER | NER on CPU makes a full rescan take minutes. |
+| D-47 | **NER mechanics:** runs in a worker thread with a timeout; `detectors.ner.on_error: block` (default, fail closed) or `degrade` (log and continue without NER), mirroring FR-D-12. Thresholds per type (FR-D-16, e.g. person 0.6, org 0.7); spans below threshold are ignored and logged as type plus keyed hash. NER sees text with vault and regex spans masked (FR-D-01). Allowlist applies, plus built-in common vendor/product names. T-08: synthetic labelled corpus (nmap, NetExec, BloodHound, Burp, Responder, EN/DE report prose) with a benchmark script; CI enforces regex precision/recall, NER results are a recorded local baseline (torch and the model are too heavy for every CI run) | Recorded at the start of M4. |
 | D-48 | **Complete detection before replacement** (fix in 0.1.1, refines D-41). Pass 1 repeats until storing new findings no longer changes what the detector recognises (at most 10 rounds, then the request is blocked). Cached scan and replacement results are only valid for the detector state that produced them (known domains, allowlist, patterns). A finding without a vault entry blocks the request already before replacement, because afterwards a neighbouring fresh pseudonym would hide the leftover from the post-check | In 0.1.0, `corp\user` or `host.corp.info` seen before the domain was known was only partly replaced: user name and host label were sent in clear. |
 
 ### 12.2 Formerly open, now fixed as proposed (D-32)
@@ -502,7 +507,7 @@ Command name `cproxy` (D-16). Minimum set:
 |---|---|---|
 | Q-01 | *Resolved by D-30.* FR-S-13 appends the model notice after the system block that carries Claude Code's last `cache_control` marker. | M2/M3 |
 | Q-02 | FR-S-05 keeps thinking-block hashes in memory. After a restart, every historic thinking block is scanned detect-only and dropped on any finding. Persist the hashes in the vault DB like FR-D-13? | M6 |
-| Q-03 | FR-D-05 names `location` as an NER type, but section 6.3.1 has no `location` pseudonym type. Map to `generic`, or add `location`? | M4 |
+| Q-03 | *Resolved by D-44.* FR-D-05 names `location` as an NER type, but section 6.3.1 has no `location` pseudonym type. Map to `generic`, or add `location`? | M4 |
 | Q-04 | Claude Code behaviour assumed by FR-P-02 (`count_tokens` reject ⇒ estimate), FR-S-05 (missing thinking tolerated) and the versions in NFR-09/section 10 must be verified against a real Claude Code. | M1/M6 |
 
 ## 13. Risks
