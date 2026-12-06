@@ -91,7 +91,7 @@ class StreamingTextRestorer:
 
 _PSEUDONYM_SHAPES = re.compile(
     r"(?i)(?<![\w.-])(?:h\d{4,}\.)*org\d{2,}\.[a-z0-9-]+(?![\w-])|(?<![\w.])240(?:\.\d{1,3}){3}(?![\w.])"
-    r"|\buser\d{4,}\b|\b(?:SECRET|HASH|BLOB|PERSON|CP|ORG)-\d{2,}\b"
+    r"|\buser\d{4,}\b|\b(?:SECRET|HASH|BLOB|PERSON|LOC|CP|ORG)-\d{2,}\b"
 )
 
 

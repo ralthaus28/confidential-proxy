@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import ahocorasick
 
 from confidential_proxy.config import EntityType
+from confidential_proxy.vault.allocator import GENERIC_LABELS, MIN_ALIAS_LEN
 from confidential_proxy.vault.normalize import (
     lower_preserving_length,
     normalize,
@@ -20,6 +21,8 @@ from confidential_proxy.vault.normalize import (
 )
 from confidential_proxy.vault.store import Entry
 
+_FLATTEN = str.maketrans("\n\t\u00a0", "   ")
+_NAME_TYPES = frozenset({"person", "org", "location"})
 NO_BOUNDARY_TYPES = frozenset({"secret", "hash", "blob"})
 
 
@@ -89,7 +92,13 @@ class VaultMatcher:
             except ValueError:
                 norm = display
             if e.type in ("domain", "hostname"):
-                self.known_domains.add(registrable_domain(norm) if "." in norm else norm)
+                registrable = registrable_domain(norm) if "." in norm else norm
+                # The NetBIOS-style name counts as known even if another entry (such as an
+                # organisation of the same name) kept it from becoming an alias.
+                self.known_domains.add(registrable)
+                first = registrable.split(".")[0]
+                if len(first) >= MIN_ALIAS_LEN and first not in GENERIC_LABELS:
+                    self.known_domains.add(first)
             if e.status == "allowlisted":
                 self.allowlisted.add(norm.lower())
                 for form in {display, norm}:
@@ -99,6 +108,8 @@ class VaultMatcher:
             if e.status != "active" or not e.matchable:
                 continue
             forms = {display, norm}
+            if not e.case_insensitive and e.type in _NAME_TYPES:
+                forms = {display, display.capitalize(), display.upper()}  # ambiguous name (D-49)
             for form in forms:
                 if e.case_insensitive:
                     self._ci.add(lower_preserving_length(form), e)
@@ -115,7 +126,9 @@ class VaultMatcher:
         return entry.matchable and entry.status == "active" and self._restores(entry.type)
 
     def find_reals(self, text: str) -> list[Hit]:
-        raw = self._ci.iter(lower_preserving_length(text)) + self._cs.iter(text)
+        # A name wrapped onto the next line is still the same name (D-49).
+        flat = text.translate(_FLATTEN)
+        raw = self._ci.iter(lower_preserving_length(flat)) + self._cs.iter(text)
         hits = []
         for start, end, entry in raw:
             if entry.type in NO_BOUNDARY_TYPES or _boundary_ok(text, start, end, "", True)[0]:

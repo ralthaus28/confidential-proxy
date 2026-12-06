@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 # Higher priority first; used only to break ties between equal-length spans.
 DEFAULT_PRIORITY: tuple[str, ...] = (
     "secret", "hash", "blob", "email", "upn", "ad_account", "url", "hostname", "domain",
-    "ipv4_cidr", "ipv4", "ipv6", "mac", "person", "org", "username", "generic",
+    "ipv4_cidr", "ipv4", "ipv6", "mac", "person", "org", "location",
+    "username", "generic",
 )  # fmt: skip
 
 

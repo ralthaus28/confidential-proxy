@@ -15,7 +15,7 @@ import os
 import sqlite3
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,9 +33,10 @@ from confidential_proxy.vault.keys import (
     unwrap_with_passphrase,
     wrap_with_passphrase,
 )
-from confidential_proxy.vault.normalize import CASE_INSENSITIVE, normalize
+from confidential_proxy.vault.normalize import AMBIGUOUS_NAMES, CASE_INSENSITIVE, normalize
 
 SCHEMA_VERSION = 1
+CACHE_QUERY_SIZE = 500  # below SQLite's default limit of bound variables
 DEFAULT_KDF = KdfParams()  # scrypt N=2^17; tests patch this for speed
 
 _SCHEMA = """
@@ -68,6 +69,15 @@ def _set_meta(conn: sqlite3.Connection, values: dict[str, bytes]) -> None:
         "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         values.items(),
     )
+
+
+# Detector results per text chunk (FR-D-13, D-46). Both columns are opaque without the key.
+_CACHE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS findings_cache (key BLOB PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
+"""
+
+Finding = tuple[str, str, float]
+"""(type, value, score) as reported by a detector, before thresholds and allowlists."""
 
 
 class VaultError(Exception):
@@ -163,7 +173,7 @@ class Vault:
         os.close(fd)
         conn = cls._connect(path)
         with conn:
-            conn.executescript(_SCHEMA)
+            conn.executescript(_SCHEMA + _CACHE_SCHEMA)
             conn.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", meta.items())
         return cls(path, conn, data_key, pseudonyms)
 
@@ -186,6 +196,7 @@ class Vault:
                 bytes(meta["wrapped_key"]), passphrase, bytes(meta["salt"]), kdf
             )
         pseudonyms = PseudonymsConfig.model_validate_json(bytes(meta["pseudonyms"]))
+        conn.executescript(_CACHE_SCHEMA)  # vaults created before 0.2.0
         return cls(path, conn, data_key, pseudonyms)
 
     # --- export / import (FR-V-11) ---------------------------------------------------------
@@ -326,20 +337,66 @@ class Vault:
          created_at, request_id, confidence) = row  # fmt: skip
         if not isinstance(real_hmac, bytes) or not isinstance(real_enc, bytes):
             raise VaultError("corrupt vault entry")
+        real = self._keys.decrypt(real_enc, real_hmac)
+        ambiguous = (
+            str(etype) in ("person", "org", "location")
+            and str(source).startswith("detector:")
+            and real.lower() in AMBIGUOUS_NAMES
+        )
         return Entry(
             id=int(eid),  # type: ignore[call-overload]
             type=str(etype),  # type: ignore[arg-type]
-            real=Secret(self._keys.decrypt(real_enc, real_hmac)),
+            real=Secret(real),
             pseudonym=str(pseudonym),
             source=str(source),
             status=str(status),
             matchable=bool(matchable),
-            case_insensitive=str(etype) in CASE_INSENSITIVE,
+            case_insensitive=str(etype) in CASE_INSENSITIVE and not ambiguous,
             created_at=float(created_at),  # type: ignore[arg-type]
             request_id=None if request_id is None else str(request_id),
             confidence=float(confidence),  # type: ignore[arg-type]
             parent_id=None if parent_id is None else int(parent_id),  # type: ignore[call-overload]
         )
+
+    # --- detector results (FR-D-13, D-46) ----------------------------------------------------
+
+    def value_hash(self, value: str) -> str:
+        """Keyed hash for log and audit lines; meaningless without the vault key (FR-D-16)."""
+        return self._keys.index(f"log\0{value}").hex()[:16]
+
+    def _cache_key(self, fingerprint: str, text: str) -> bytes:
+        return self._keys.index(f"findings\0{fingerprint}\0{text}")
+
+    def cached_findings(self, fingerprint: str, texts: Iterable[str]) -> dict[str, list[Finding]]:
+        """Stored results for those ``texts`` that this detector version has already scanned."""
+        by_key = {self._cache_key(fingerprint, t): t for t in texts}
+        keys = list(by_key)
+        out: dict[str, list[Finding]] = {}
+        for i in range(0, len(keys), CACHE_QUERY_SIZE):
+            part = keys[i : i + CACHE_QUERY_SIZE]
+            marks = ",".join("?" * len(part))
+            rows = self._conn.execute(
+                f"SELECT key, value FROM findings_cache WHERE key IN ({marks})",  # noqa: S608
+                part,
+            )
+            for key, value in rows:
+                found = json.loads(self._keys.decrypt(value, key))
+                out[by_key[key]] = [(str(t), str(v), float(s)) for t, v, s in found]
+        return out
+
+    def store_findings(self, fingerprint: str, results: Mapping[str, list[Finding]]) -> None:
+        """Remember scan results, encrypted. Does not change ``version``."""
+        rows = []
+        for text, found in results.items():
+            key = self._cache_key(fingerprint, text)
+            rows.append((key, self._keys.encrypt(json.dumps(found, ensure_ascii=False), key)))
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.executemany("INSERT OR REPLACE INTO findings_cache VALUES (?, ?)", rows)
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        self._conn.execute("COMMIT")
 
     # --- writes ----------------------------------------------------------------------------
 

@@ -47,6 +47,7 @@ EntityType = Literal[
     "username",
     "org",
     "person",
+    "location",
     "mac",
     "secret",
     "hash",
@@ -181,12 +182,30 @@ class RegexDetectorConfig(_Strict):
     extra_patterns: list[RegexPatternConfig] = Field(default_factory=list)
 
 
+NameType = Literal["person", "org", "location"]
+
+
 class NerDetectorConfig(_Strict):
     # D-19: off in built-in defaults; config.example.yaml shows the full setup.
     enabled: bool = False
     backend: Literal["gliner", "presidio"] = "gliner"
     model: str = "urchade/gliner_multi_pii-v1"
+    """GLiNER model name; fetched by ``cproxy ner download``, never at runtime (D-43)."""
+    types: tuple[NameType, ...] = Field(default=("person", "org"), min_length=1)
     threshold: float = Field(default=0.6, ge=0.0, le=1.0)
+    thresholds: dict[NameType, Annotated[float, Field(ge=0.0, le=1.0)]] = Field(
+        default_factory=dict
+    )
+    """FR-D-16: per-type thresholds; types not listed use ``threshold``."""
+    timeout_s: float = Field(default=120.0, gt=0)
+    on_error: Literal["block", "degrade"] = "block"
+    presidio_models: dict[str, str] = Field(
+        default_factory=lambda: {"en": "en_core_web_lg", "de": "de_core_news_lg"}, min_length=1
+    )
+    """Installed spaCy packages per language, for ``backend: presidio``."""
+
+    def threshold_for(self, etype: NameType) -> float:
+        return self.thresholds.get(etype, self.threshold)
 
 
 class LlmDetectorConfig(_Strict):

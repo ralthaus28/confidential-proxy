@@ -150,8 +150,8 @@ _MAC_RE = re.compile(
 )
 IPV6_POOL = ipaddress.IPv6Network("2001:db8::/32")
 # Counter-style pseudonym templates (section 6.3.1); never findings even if not issued.
-_PSEUDONYM_TOKEN = re.compile(
-    r"(?i)(?:secret|hash|blob|person|cp|org)-\d{2,}|user\d{4,}|h\d{4,}|org\d{2,}"
+PSEUDONYM_TOKEN = re.compile(
+    r"(?i)(?:secret|hash|blob|person|loc|cp|org)-\d{2,}|user\d{4,}|h\d{4,}|org\d{2,}"
 )
 DEFAULT_IPV4_POOL = ipaddress.IPv4Network("240.0.0.0/4")
 
@@ -355,7 +355,7 @@ class RegexDetector:
             return ipaddress.IPv6Address(normalized) in IPV6_POOL
         if etype == "mac":
             return normalized.startswith("02:00:00:")
-        return bool(_PSEUDONYM_TOKEN.fullmatch(normalized))
+        return bool(PSEUDONYM_TOKEN.fullmatch(normalized))
 
     def _name_ok(self, name: str) -> bool:
         labels = name.split(".")

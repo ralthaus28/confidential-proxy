@@ -14,13 +14,16 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, Protocol
 
+from confidential_proxy.sanitize.spans import Span
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from confidential_proxy.config import Config, EngagementOverrides, PseudonymsConfig
+    from confidential_proxy.detectors.allowlist import Allowlist
+    from confidential_proxy.detectors.ner import NerDetector
     from confidential_proxy.detectors.regex import RegexDetector
-    from confidential_proxy.engagement import Engagements
-    from confidential_proxy.sanitize.spans import Span
+    from confidential_proxy.engagement import Engagements, VaultSnapshot
     from confidential_proxy.vault.matcher import VaultMatcher
 
 log = logging.getLogger(__name__)
@@ -43,6 +46,11 @@ class SanitizeReport:
 
     new_entries: list[dict[str, str]] = field(default_factory=list)
     replacements: dict[str, int] = field(default_factory=dict)
+    ignored: list[dict[str, object]] = field(default_factory=list)
+    """Findings below the threshold as type, keyed hash and score (FR-D-16)."""
+    degraded: list[str] = field(default_factory=list)
+    """Detector stages that failed and were skipped (``on_error: degrade``)."""
+    ner_chunks: dict[str, int] = field(default_factory=dict)
     cache_hits: int = 0
     cache_misses: int = 0
     durations_ms: dict[str, float] = field(default_factory=dict)
@@ -79,12 +87,15 @@ class VaultSanitizer:
 
     name = "vault"
 
-    def __init__(self, config: Config, engagements: Engagements) -> None:
+    def __init__(
+        self, config: Config, engagements: Engagements, ner: NerDetector | None = None
+    ) -> None:
         from confidential_proxy.sanitize.walker import BlockCache
 
         self._config = config
         self._engagements = engagements
         self._cache = BlockCache()
+        self._ner = ner
 
     def _detector(self, engagement: str, matcher: VaultMatcher) -> RegexDetector | None:
         return build_regex_detector(
@@ -100,7 +111,7 @@ class VaultSanitizer:
         report = SanitizeReport()
         hits0, misses0 = self._cache.hits, self._cache.misses
         t0 = time.monotonic()
-        snapshot = self._engagements.snapshot(ctx.engagement)
+        self._engagements.snapshot(ctx.engagement)  # unknown or locked: fail before any work
         try:
             parsed = json.loads(body)
         except (ValueError, UnicodeDecodeError):
@@ -108,6 +119,12 @@ class VaultSanitizer:
         if not isinstance(parsed, dict):
             raise PipelineBlocked("decode_error")
         from confidential_proxy.sanitize.text import MemoDetector
+
+        names = await self._scan_names(ctx, parsed, report)
+        # No await below this line: other requests must not change the vault between
+        # detection and replacement.
+        tn = time.monotonic()
+        snapshot = self._engagements.snapshot(ctx.engagement)
 
         attribution = self._config.policies.attribution_pattern
         digests: dict[int, str] = {}
@@ -137,6 +154,10 @@ class VaultSanitizer:
             fingerprint, detector = raw.fingerprint, MemoDetector(raw)
         else:
             raise PipelineBlocked("detection_unstable")
+        named = self._allocate(ctx, snapshot.matcher, self._new_names(ctx, names, snapshot, raw))
+        if named:
+            report.new_entries += named
+            snapshot = self._engagements.snapshot(ctx.engagement)
         t1 = time.monotonic()
         stats: Counter[tuple[str, str]] = Counter()
         walker = RequestWalker(
@@ -157,8 +178,58 @@ class VaultSanitizer:
         report.replacements = {f"{t}:{d}": n for (t, d), n in sorted(stats.items())}
         report.cache_hits = self._cache.hits - hits0
         report.cache_misses = self._cache.misses - misses0
-        report.durations_ms = {"detect": (t1 - t0) * 1000, "sanitize": (t2 - t1) * 1000}
+        report.durations_ms = {
+            "ner": (tn - t0) * 1000,
+            "detect": (t1 - tn) * 1000,
+            "sanitize": (t2 - t1) * 1000,
+        }
         return Sanitized(data, snapshot.matcher, report)
+
+    async def _scan_names(
+        self, ctx: RequestContext, parsed: dict[str, object], report: SanitizeReport
+    ) -> Mapping[tuple[str, str], float]:
+        """NER stage (FR-D-05). Fails closed unless ``on_error: degrade`` (D-47)."""
+        if self._ner is None:
+            return {}
+        from confidential_proxy.detectors.ner import NerError
+        from confidential_proxy.detectors.prose import prose_strings
+
+        vault = self._engagements.open(ctx.engagement)
+        texts = list(prose_strings(parsed))
+        try:
+            result = await self._ner.scan(texts, vault)
+        except (NerError, TimeoutError) as exc:
+            timeout = isinstance(exc, TimeoutError)
+            log.warning("request %s: NER %s", ctx.request_id, "timed out" if timeout else exc)
+            if self._config.detectors.ner.on_error == "block":
+                # 503 makes Claude Code retry; the retry continues with the stored results.
+                if timeout:
+                    raise PipelineBlocked("ner_timeout", status=503) from None
+                raise PipelineBlocked("ner_error") from None
+            report.degraded.append("ner")
+            result = await self._ner.scan(texts, vault, cached_only=True)
+        report.ner_chunks = {"scanned": result.scanned_chunks, "cached": result.cached_chunks}
+        report.ignored = [
+            {"type": t, "hash": vault.value_hash(v), "score": s} for t, v, s in result.ignored
+        ]
+        return result.findings
+
+    def _new_names(
+        self,
+        ctx: RequestContext,
+        names: Mapping[tuple[str, str], float],
+        snapshot: VaultSnapshot,
+        detector: RegexDetector | None,
+    ) -> dict[tuple[str, str], Span]:
+        if not names:
+            return {}
+        overrides = self._engagements.overrides(ctx.engagement)
+        allow = build_allowlist(self._config, overrides, snapshot.matcher)
+        return {
+            key: Span(0, len(key[1]), key[0], score, "ner")
+            for key, score in names.items()
+            if is_new_name(key[0], key[1], snapshot.matcher, detector, allow)
+        }
 
     def _allocate(
         self, ctx: RequestContext, matcher: VaultMatcher, findings: Mapping[tuple[str, str], Span]
@@ -197,6 +268,35 @@ class VaultSanitizer:
         return new
 
 
+def build_allowlist(
+    config: Config, overrides: EngagementOverrides, matcher: VaultMatcher
+) -> Allowlist:
+    from confidential_proxy.config import AllowlistConfig
+    from confidential_proxy.detectors.allowlist import Allowlist
+
+    vault_values = AllowlistConfig(values=sorted(matcher.allowlisted))
+    return Allowlist(config.allowlist, extra=[overrides.allowlist, vault_values])
+
+
+def is_new_name(
+    etype: str,
+    value: str,
+    matcher: VaultMatcher,
+    detector: RegexDetector | None,
+    allow: Allowlist,
+) -> bool:
+    """Whether an NER finding adds something to the earlier stages (FR-D-01, FR-D-14)."""
+    from confidential_proxy.detectors.regex import PSEUDONYM_TOKEN
+    from confidential_proxy.sanitize.text import find_spans
+
+    if allow.allowed(etype, value) or PSEUDONYM_TOKEN.search(value):
+        return False
+    if matcher.find_pseudonyms(value) or matcher.find_allowlisted(value):
+        return False
+    spans, unmapped = find_spans(value, matcher, detector)
+    return not any(s.start == 0 and s.end == len(value) for s in spans + unmapped)
+
+
 def build_regex_detector(
     config: Config,
     overrides: EngagementOverrides,
@@ -204,19 +304,13 @@ def build_regex_detector(
     pseudonyms: PseudonymsConfig,
 ) -> RegexDetector | None:
     """The engagement's regex detector, or None when disabled (FR-C-03)."""
-    from confidential_proxy.config import AllowlistConfig
-    from confidential_proxy.detectors.allowlist import Allowlist
     from confidential_proxy.detectors.regex import RegexDetector
 
     cfg = config.detectors.regex
     if not cfg.enabled:
         return None
-    allow = Allowlist(
-        config.allowlist,
-        extra=[overrides.allowlist, AllowlistConfig(values=sorted(matcher.allowlisted))],
-    )
     return RegexDetector(
-        allow,
+        build_allowlist(config, overrides, matcher),
         known_domains=frozenset(matcher.known_domains),
         extra_patterns=[*cfg.extra_patterns, *overrides.extra_patterns],
         domain_suffix=pseudonyms.domain_suffix,

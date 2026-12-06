@@ -25,6 +25,7 @@ from starlette.routing import Route
 
 from confidential_proxy.audit import AuditLog
 from confidential_proxy.config import Config
+from confidential_proxy.detectors.ner import NerDetector, build_ner_detector
 from confidential_proxy.engagement import (
     ENGAGEMENT_HEADER,
     EngagementError,
@@ -179,6 +180,9 @@ async def _content_endpoint(request: Request, endpoint: Endpoint) -> Response:
         "engagement": engagement,
         "new_entries": report.new_entries,
         "replacements": report.replacements,
+        "ignored": report.ignored,
+        "degraded": report.degraded,
+        "ner_chunks": report.ner_chunks,
         "cache": {"hits": report.cache_hits, "misses": report.cache_misses},
         "durations_ms": {k: round(v, 1) for k, v in report.durations_ms.items()},
     }
@@ -360,12 +364,16 @@ def create_app(
     *,
     engagements: Engagements | None = None,
     sanitizer: Sanitizer | None = None,
+    ner: NerDetector | None = None,
     audit: AuditLog | None = None,
 ) -> Starlette:
+    """Build the app. Raises ``NerError`` if NER is enabled but cannot run (D-43)."""
     engagements = engagements or Engagements(config)
+    if ner is None and sanitizer is None:
+        ner = build_ner_detector(config)
     state = _State(
         config=config,
-        sanitizer=sanitizer or VaultSanitizer(config, engagements),
+        sanitizer=sanitizer or VaultSanitizer(config, engagements, ner=ner),
         engagements=engagements,
         audit=audit or AuditLog(config),
     )
@@ -382,6 +390,8 @@ def create_app(
             yield
         finally:
             await state.client.aclose()
+            if ner is not None:
+                ner.close()
             engagements.close()
 
     routes = [
