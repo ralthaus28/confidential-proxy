@@ -22,6 +22,10 @@ class TextDetector(Protocol):
     def detect_sync(self, text: str) -> list[Span]: ...
 
 
+class UnmappedFinding(Exception):
+    """A detector finding has no vault entry, so it cannot be replaced (FR-S-11)."""
+
+
 class MemoDetector:
     """Per-request memo of detector results: each distinct string is scanned once.
 
@@ -84,8 +88,8 @@ def find_spans(
     unmapped: list[Span] = []
     if detector is not None:
         for s in detector.detect_sync(text):
-            if _overlaps(s.start, s.end, pseudo):
-                continue
+            if s.type == "url" or _overlaps(s.start, s.end, pseudo):
+                continue  # a URL is stored and replaced through its host (D-33)
             entry = _entry_for(matcher, s, text)
             if entry is None:
                 unmapped.append(s)
@@ -100,8 +104,15 @@ def sanitize_text(
     detector: TextDetector | None = None,
     stats: Counter[tuple[str, str]] | None = None,
 ) -> str:
-    spans, _ = find_spans(text, matcher, detector)
+    """Replace all findings. Raises ``UnmappedFinding`` if one cannot be replaced.
+
+    This check runs on the original text: after replacement, a fresh pseudonym next to the
+    leftover of a finding would hide it from the post-check (D-48).
+    """
+    spans, unmapped = find_spans(text, matcher, detector)
     chosen = merge_spans(spans)
+    if any(not any(c.start <= u.start and u.end <= c.end for c in chosen) for u in unmapped):
+        raise UnmappedFinding
     if not chosen:
         return text
     out = []

@@ -152,3 +152,41 @@ def test_report_has_no_real_values(engagements: Engagements) -> None:  # FR-A-02
     out = run(engagements, msgs("scan 10.44.1.12 on srv3.newcorp-canary.local"))
     dumped = json.dumps(out.report.__dict__)
     assert "10.44.1.12" not in dumped and "newcorp" not in dumped
+
+
+# --- detection must be complete for the domains known at replacement time (FR-S-01, D-48) ---
+
+
+def test_domain_learned_in_same_request_completes_detection(engagements: Engagements) -> None:
+    san = VaultSanitizer(engagements.config, engagements)
+    body = msgs("login as latecorp-canary\\bob.k", "host srv9.latecorp-canary.local is up")
+    for rid in ("cp_1", "cp_2"):  # a retry must not reuse an incomplete scan either
+        sent = run(engagements, body, rid=rid, san=san).body.decode()
+        assert "bob.k" not in sent and "latecorp" not in sent
+
+
+def test_domain_learned_later_rescans_old_blocks(engagements: Engagements) -> None:
+    san = VaultSanitizer(engagements.config, engagements)
+    old = "see wiki7.latecorp-canary.info"  # .info: only detected once the domain is known
+    run(engagements, msgs(old), san=san)
+    engagements.open("demo").add("domain", "latecorp-canary.info")
+    sent = run(engagements, msgs(old), rid="cp_2", san=san).body.decode()
+    assert "wiki7" not in sent and "latecorp" not in sent
+
+
+def test_pattern_added_later_rescans_old_blocks(engagements: Engagements, tmp_path: Path) -> None:
+    san = VaultSanitizer(engagements.config, engagements)
+    run(engagements, msgs("ticket PRJ-4321"), san=san)
+    (tmp_path / "data" / "demo" / "engagement.yaml").write_text(
+        "extra_patterns: [{ pattern: 'PRJ-\\d{4}', type: generic }]\n", encoding="utf-8"
+    )
+    assert "PRJ-4321" not in run(engagements, msgs("ticket PRJ-4321"), san=san).body.decode()
+
+
+def test_finding_without_entry_blocks_even_next_to_a_pseudonym(
+    engagements: Engagements, monkeypatch: pytest.MonkeyPatch
+) -> None:  # FR-S-11: the fresh pseudonym must not mask the leftover
+    engagements.open("demo").add("domain", "latecorp-canary.local")
+    monkeypatch.setattr(VaultSanitizer, "_allocate", lambda self, ctx, m, f: [])
+    with pytest.raises(PipelineBlocked, match="post_check"):
+        run(engagements, msgs("login as LATECORP-CANARY\\bob.k"))

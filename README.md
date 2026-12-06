@@ -6,7 +6,8 @@ customer names, secrets) with stable, type-preserving pseudonyms. Inbound, it re
 them. Claude Code and your local tools (MCP servers, shell) work with real values. The
 model provider sees only pseudonyms.
 
-> **Status: 0.1.0 (milestone M3), first usable version.** Vault, regex detection,
+> **Status: 0.1.1 (milestone M3), first usable version.** Do not use 0.1.0: it could send
+> parts of account and host names in clear (D-48). Vault, regex detection,
 > allowlist, fail-closed post-check, audit log and sanitized captures are in place.
 > NER (M4) and the local LLM checker (M5) are not, so names of people and organisations
 > are only replaced when you seed them. Read the limits below before using it on an

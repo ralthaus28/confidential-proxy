@@ -22,7 +22,12 @@ from typing import Any
 
 from confidential_proxy.sanitize.pipeline import PipelineBlocked
 from confidential_proxy.sanitize.spans import Span
-from confidential_proxy.sanitize.text import TextDetector, post_check, sanitize_text
+from confidential_proxy.sanitize.text import (
+    TextDetector,
+    UnmappedFinding,
+    post_check,
+    sanitize_text,
+)
 from confidential_proxy.vault.matcher import VaultMatcher
 
 MODEL_NOTICE = (
@@ -84,8 +89,10 @@ class RequestWalker:
         detector: TextDetector | None = None,
         stats: Counter[tuple[str, str]] | None = None,
         digests: dict[int, str] | None = None,
+        fingerprint: str = "",
     ) -> None:
         self._m = matcher
+        self._fingerprint = fingerprint
         self._digests = digests if digests is not None else {}
         self.encoded: dict[int, str] = {}
         """id(output block) -> its JSON encoding, for ``encode_json`` (cached across requests)."""
@@ -244,7 +251,10 @@ class RequestWalker:
         return value
 
     def _text(self, text: str) -> str:
-        out = sanitize_text(text, self._m, self._detector, self.stats)
+        try:
+            out = sanitize_text(text, self._m, self._detector, self.stats)
+        except UnmappedFinding:
+            raise PipelineBlocked("post_check") from None
         if post_check(out, self._m, self._detector):
             raise PipelineBlocked("post_check")
         return out
@@ -267,7 +277,11 @@ class RequestWalker:
         return digest
 
     def _cache_key(self, kind: str, value: Json) -> tuple[str, int, str, str]:
-        return (self._engagement, self._version, kind, self._digest(value))
+        return (self._engagement, self._version, self._kind(kind), self._digest(value))
+
+    def _kind(self, kind: str) -> str:
+        """Results are only valid for the detector state that produced them (D-48)."""
+        return f"{kind}:{self._fingerprint}"
 
     def _cached(self, kind: str, value: Json, fn: Any) -> Json:
         key = self._cache_key(kind, value)
@@ -308,8 +322,9 @@ def encode_json(value: Json, encoded: dict[int, str]) -> str:
 class DetectWalker(RequestWalker):
     """Pass 1 (D-41): visit exactly the strings pass 2 sanitizes, collect detector findings.
 
-    Blocks scanned once are remembered per content hash (independent of the vault
-    version), but only after their findings were stored (``commit``).
+    Blocks scanned once are remembered per content hash and detector fingerprint
+    (independent of the vault version), but only after their findings were stored
+    (``commit``).
     """
 
     def __init__(
@@ -322,10 +337,11 @@ class DetectWalker(RequestWalker):
         detector: TextDetector,
         digests: dict[int, str],
         attribution_pattern: str | None = None,
+        fingerprint: str = "",
     ) -> None:
         super().__init__(matcher, engagement=engagement, version=-1, cache=cache,
                          model_notice=False, attribution_pattern=attribution_pattern,
-                         detector=detector, digests=digests)  # fmt: skip
+                         detector=detector, digests=digests, fingerprint=fingerprint)  # fmt: skip
         self._sanitized_version = version
         self.findings: dict[tuple[str, str], Span] = {}
         self._pending: list[tuple[str, int, str, str]] = []
@@ -345,9 +361,10 @@ class DetectWalker(RequestWalker):
 
     def _cached(self, kind: str, value: Json, fn: Any) -> Json:
         digest = self._digest(value)
-        if self._cache.contains((self._engagement, self._sanitized_version, kind, digest)):
+        done = (self._engagement, self._sanitized_version, self._kind(kind), digest)
+        if self._cache.contains(done):
             return value  # fully sanitized at this vault version: its findings are stored
-        key = (self._engagement, -1, "detect:" + kind, digest)
+        key = (self._engagement, -1, "detect:" + self._kind(kind), digest)
         hit, _ = self._cache.get(key)
         if not hit:
             fn(value)
