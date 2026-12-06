@@ -1,6 +1,6 @@
 [project]
 name = "confidential-proxy"
-version = "0.1.0"
+version = "0.1.1"
 description = "Self-hosted reverse proxy that pseudonymizes confidential data between Claude Code and the Anthropic Messages API."
 readme = "README.md"
 license = "Apache-2.0"
