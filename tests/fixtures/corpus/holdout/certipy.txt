@@ -1,0 +1,14 @@
+$ certipy find -u [[email:n.gasser@alpenruh.lan]] -p '[[secret:Murmeltier_4]]' -dc-ip [[ipv4:172.23.5.4]] -vulnerable
+[*] Finding certificate templates
+[*] Trying to get CA configuration for '[[domain:alpenruh]]-[[hostname:ARDC2]]-CA' via CSRA
+Certificate Authorities
+  0
+    CA Name                             : [[domain:alpenruh]]-[[hostname:ARDC2]]-CA
+    DNS Name                            : [[hostname:ardc2.alpenruh.lan]]
+    Certificate Subject                 : CN=[[domain:alpenruh]]-[[hostname:ARDC2]]-CA, DC=[[domain:alpenruh]], DC=lan
+    Web Enrollment                      : Enabled
+    Permissions
+      Owner                             : [[domain:ALPENRUH.LAN]]\Administrators
+      Enroll                            : [[domain:ALPENRUH.LAN]]\Authenticated Users
+    [!] Vulnerabilities
+      ESC8                              : Web Enrollment is enabled

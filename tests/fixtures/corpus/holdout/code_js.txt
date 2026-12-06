@@ -1,0 +1,18 @@
+// Renders the list of findings. Each row links to the detail page.
+import { useState, useEffect } from "react";
+import { fetchFindings } from "./api";
+
+export function FindingList({ projectId, onSelect }) {
+  const [rows, setRows] = useState([]);
+  const [filter, setFilter] = useState("open");
+
+  useEffect(() => {
+    // The server returns at most one hundred rows per request.
+    fetchFindings(projectId).then((r) => setRows(r.items));
+  }, [projectId]);
+
+  const visible = rows.filter((row) => row.status === filter);
+  return visible.map((row) => <li key={row.id} onClick={() => onSelect(row.id)}>{row.title}</li>);
+}
+// TODO: ask whether the Summary component should use Tailwind or Bootstrap classes.
+console.log(process.env.API_TOKEN, window.location.host, Object.keys(config.auth));

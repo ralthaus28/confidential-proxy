@@ -1,0 +1,17 @@
+## Zusammenfassung
+
+Die [[org:Tarnwald Maschinenbau GmbH]] hat eine interne Sicherheitsüberprüfung in Auftrag gegeben. Ansprechpartnerin war Frau [[person:Lindmoser]], technische Fragen beantwortete Herr Dipl.-Ing. [[person:Lorenz Ebenhoch]].
+
+Im Rahmen der Prüfung konnte das Team innerhalb von zwei Tagen Domänenadministratorrechte erlangen. Ausgangspunkt war ein Arbeitsplatz der Konstruktionsabteilung, der über LLMNR-Spoofing angegriffen wurde.
+
+### Feststellung 3: Wiederverwendete lokale Kennwörter
+
+Das lokale Administratorkennwort ist auf allen Servern identisch. Laut [[person:Jonas Osterrieder]] wurde es bei der Installation durch die Firma [[org:Brandtner & Pichl]] gesetzt. Die [[org:Donauhost]] betreibt die Firewall und hat darauf ebenfalls Zugriff.
+
+Wir empfehlen den Einsatz von Windows LAPS. Die Umsetzung dauert nach Einschätzung von [[person:Osterrieder]] etwa zwei Wochen.
+
+Der Kunde wünscht, dass der Bericht vor der Besprechung mit dem Betriebsrat an [[person:Miriam Achleitner]] geschickt wird. Herr [[person:Beat Zurfluh]] von der Revision prüft ihn danach.
+
+kannst du bitte [[person:lorenz]] fragen, ob der backup server schon migriert ist? [[person:vera]] meinte, dass [[org:brandtner]] das erst im jänner macht.
+
+Der Angreifer benötigt keinen Zugriff auf das Active Directory. Ein Benutzer kann den Dienst selbst neu starten. Im Sommer wird das System abgelöst.

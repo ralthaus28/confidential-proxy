@@ -18,8 +18,12 @@ detectors:
   ner:
     enabled: true
     backend: gliner        # gliner | presidio
-    model: urchade/gliner_multi_pii-v1
+    model: urchade/gliner_multi_pii-v1   # fetch once: cproxy ner download
+    types: [person, org]   # also: location
     threshold: 0.6
+    thresholds: { org: 0.8 }
+    timeout_s: 120
+    on_error: block        # block | degrade
   llm:
     enabled: true
     base_url: http://127.0.0.1:11434/v1

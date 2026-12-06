@@ -1,0 +1,18 @@
+POST /api/v2/session HTTP/2
+Host: [[hostname:kundenportal.tarnwald-maschinenbau.at]]
+Cookie: lang=de; SESSIONID=[[secret:9f3c1b77e0a94d52b6d8]]
+User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36
+Content-Type: application/json
+Authorization: Bearer [[secret:eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI0NzExIiwicm9sZSI6ImFkbWluIn0.kq3Zb0m2hV7t1xQe9yLr4sUw8pNd6cAf]]
+Origin: https://[[hostname:kundenportal.tarnwald-maschinenbau.at]]
+X-Forwarded-For: [[ipv4:198.18.44.7]]
+
+{"username":"[[email:vera.lindmoser@tarnwald-maschinenbau.at]]","password":"[[secret:Zwetschke!88]]","remember":true}
+
+HTTP/2 200 OK
+Server: nginx/1.24.0
+X-Powered-By: PHP/8.2.12
+Set-Cookie: SESSIONID=[[secret:1d0e7aa2c4fb4c0c9a31]]; path=/; HttpOnly
+X-Backend: [[hostname:app-prod-04]]
+
+{"ok":true,"user":{"id":4711,"name":"[[person:Vera Lindmoser]]","company":"[[org:Tarnwald Maschinenbau GmbH]]"}}

@@ -56,11 +56,16 @@ carries `x-cp-request-id` for correlation with the proxy log.
 | `policies.attribution_pattern` | `^x-anthropic-billing-header:` | Regex; a first system block whose text matches is forwarded byte-identical (FR-S-04). `null` sanitizes it like any other block. |
 | `detectors.regex.enabled` | `true` | Regex detector (FR-D-03): IPv4/IPv6/CIDR, MAC, domains and hosts (D-37), e-mail/UPN, `DOMAIN\user`, password assignments, CLI credentials (D-40), JWT/PEM/cloud keys, hashes by context (D-38). New findings are stored in the vault automatically (D-03). |
 | `detectors.regex.extra_patterns` | `[]` | List of `{pattern, type, name?}` (FR-D-04). `type` is one of the pseudonym types below. |
-| `detectors.ner.enabled` | `false` | NER detector; needs the `[ner]` extra (D-19). |
-| `detectors.ner.backend` | `gliner` | `gliner` or `presidio`. |
-| `detectors.ner.model` | `urchade/gliner_multi_pii-v1` | Model name. |
-| `detectors.ner.threshold` | `0.6` | 0.0 to 1.0. |
-| `detectors.llm.enabled` | `false` | Local LLM checker; needs an OpenAI-compatible server (D-19). |
+| `detectors.ner.enabled` | `false` | Finds names of people and organisations in prose (D-45). Needs the `[ner]` extra and `cproxy ner download`; `cproxy serve` refuses to start without them. |
+| `detectors.ner.backend` | `gliner` | `gliner`, or `presidio` (extra `[presidio]`; finds as much, but with many more false positives). |
+| `detectors.ner.model` | `urchade/gliner_multi_pii-v1` | GLiNER model fetched by `cproxy ner download` into `<vault.data_dir>/_models/`. Loaded from disk only. |
+| `detectors.ner.types` | `[person, org]` | Any of `person`, `org`, `location`. |
+| `detectors.ner.threshold` | `0.6` | Minimum score, 0.0 to 1.0. Findings from 0.3 up to it are listed in the audit log as type, keyed hash and score. |
+| `detectors.ner.thresholds` | `{}` | Per type, e.g. `{org: 0.9}`. `org` uses at least 0.8 unless set here. |
+| `detectors.ner.timeout_s` | `120` | Per request. After a timeout, a retry continues where the scan stopped. |
+| `detectors.ner.on_error` | `block` | `block` (fail closed) or `degrade`: continue without new NER findings. |
+| `detectors.ner.presidio_models` | `{en: en_core_web_lg, de: de_core_news_lg}` | spaCy packages per language; must be installed. |
+| `detectors.llm.enabled` | `false` | **No effect before M5.** Local LLM checker; needs an OpenAI-compatible server (D-19). |
 | `detectors.llm.base_url` | `http://127.0.0.1:11434/v1` | Endpoint. |
 | `detectors.llm.model` | `qwen3:14b` | Model name. |
 | `detectors.llm.timeout_s` | `60` | Seconds. |
@@ -86,7 +91,7 @@ The four structural `pseudonyms.*` settings (`ipv4_pool`, `ipv4_keep_host_octet`
 created and cannot change afterwards (D-36). `pseudonyms.restore` applies at runtime.
 
 Pseudonym types: `ipv4`, `ipv4_cidr`, `ipv6`, `domain`, `hostname`, `url`, `email`, `upn`,
-`ad_account`, `username`, `org`, `person`, `mac`, `secret`, `hash`, `blob`, `generic`.
+`ad_account`, `username`, `org`, `person`, `location`, `mac`, `secret`, `hash`, `blob`, `generic`.
 
 ## Per-engagement overrides (FR-C-02)
 

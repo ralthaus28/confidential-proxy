@@ -1,0 +1,5 @@
+{"data": [
+  {"Properties": {"domain": "[[domain:TARNWALD.LOCAL]]", "name": "[[email:L.EBENHOCH@TARNWALD.LOCAL]]", "distinguishedname": "CN=[[person:Lorenz Ebenhoch]],OU=Konstruktion,DC=[[domain:TARNWALD]],DC=LOCAL", "enabled": true, "hasspn": false, "displayname": "[[person:Lorenz Ebenhoch]]", "email": "[[email:lorenz.ebenhoch@tarnwald-maschinenbau.at]]", "admincount": false}, "PrimaryGroupSID": "S-1-5-21-3911448726-1182834501-2749126104-513"},
+  {"Properties": {"domain": "[[domain:TARNWALD.LOCAL]]", "name": "[[email:SVC_SQL@TARNWALD.LOCAL]]", "serviceprincipalnames": ["MSSQLSvc/[[hostname:sql03.tarnwald.local]]:1433"], "hasspn": true, "description": "SQL service, pw [[secret:Sql-Dienst77]]"}},
+  {"Properties": {"domain": "[[domain:TARNWALD.LOCAL]]", "name": "[[hostname:FILER02.TARNWALD.LOCAL]]", "operatingsystem": "Windows Server 2019 Standard", "unconstraineddelegation": false}, "LocalAdmins": {"Collected": true, "Results": []}}
+], "meta": {"methods": 521215, "type": "users", "count": 3, "version": 6}}

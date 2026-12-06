@@ -25,7 +25,7 @@ PASS = "ner pipeline passphrase"
 NAMES = {
     "Quirin Faulk": ("person", 0.95),
     "Hofmatt Versicherung": ("org", 0.9),
-    "Brunnacker": ("org", 0.65),
+    "Brunnacker": ("org", 0.85),
     "Svea Kobalt": ("person", 0.4),
 }
 
@@ -85,7 +85,7 @@ def test_allowlist_applies(tmp_path: Path) -> None:  # FR-S-10
     s.eng.open("demo").allowlist("org", "Hofmatt Versicherung")
     out = s.run("Please tell Quirin Faulk at Hofmatt Versicherung today.")
     assert "Hofmatt Versicherung" in out.body.decode()
-    assert [e["type"] for e in out.report.new_entries] == ["person"]
+    assert {e["type"] for e in out.report.new_entries} == {"person"}
 
 
 def test_domain_of_the_same_name_keeps_accounts_protected(tmp_path: Path) -> None:

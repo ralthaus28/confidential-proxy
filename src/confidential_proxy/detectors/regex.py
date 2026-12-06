@@ -132,6 +132,24 @@ AD_DOMAIN_STOPLIST = frozenset(
         "users",
     ]
 )
+# Tool output that names machines and domains without a dot (D-50).
+_LABELLED: tuple[tuple[str, re.Pattern[str], EntityType], ...] = (
+    ("(name:", re.compile(r"\(name:([\w-]{2,63})\) \(domain:(?!str\b)"), "hostname"),
+    ("NetBIOS_Computer_Name", re.compile(r"NetBIOS_Computer_Name: ([\w-]{2,63})"), "hostname"),
+    ("Target_Name", re.compile(r"\bTarget_Name: ([\w-]{2,63})"), "domain"),
+    ("NetBIOS_Domain_Name", re.compile(r"NetBIOS_Domain_Name: ([\w-]{2,63})"), "domain"),
+    ("0., Site:", re.compile(r"Domain: ([\w.-]+?)0\., Site:"), "domain"),
+    ("Poisoned", re.compile(r"Poisoned answer sent to \S+ for name ([\w.-]{2,63})"), "hostname"),
+)  # fmt: skip
+_SERVICE_ACCOUNT_RE = re.compile(r"(?<![\w\\/.@-])svc[_-][\w.-]*\w(?![\\@])", re.IGNORECASE)
+_COOKIE_RE = re.compile(
+    r"(?i)(?<![\w-])[\w.-]*(?:sess(?:ion)?(?:id)?|sid|auth|jwt)[\w.-]*=([^\s;,\"'&]{12,})"
+)
+_LOOSE_PW_RE = re.compile(  # "pw Sql-Dienst77": needs a digit and a letter
+    r"(?i)(?<![\w-])(?:pw|pwd|password|passwort|kennwort) "
+    r"((?=\S*\d)(?=\S*[a-z])[^\s\"'<>,;(){}\[\]]{6,})"
+)
+_PRODUCT_VERSION_RE = re.compile(r"(?:Chrome|Chromium|Safari|Firefox|Edge?|OPR|Version)/$")
 _NETBIOS = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,14}$")
 
 # --- addresses (D-39) ----------------------------------------------------------------------
@@ -158,11 +176,11 @@ DEFAULT_IPV4_POOL = ipaddress.IPv4Network("240.0.0.0/4")
 # --- secrets (FR-D-03, D-40) ---------------------------------------------------------------
 
 _KEYWORDS = (
-    r"(?:password|passwd|pass|pwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?key|"
+    r"(?:password|passwd|passwort|kennwort|pass|pwd|pw|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?key|"
     r"secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|auth[_-]?token|access[_-]?token|"
     r"refresh[_-]?token|token|private[_-]?key|account[_-]?key|shared[_-]?access[_-]?key|psk)"
 )
-_ASSIGN_TRIGGERS = ("pass", "pwd", "secret", "key", "token", "psk")
+_ASSIGN_TRIGGERS = ("pass", "kennwort", "pw", "secret", "key", "token", "psk")
 _ASSIGN_RE = re.compile(  # matched at word starts found via _ASSIGN_TRIGGERS
     rf"(?i)(?:[\w-]*[_-])?(?P<kw>{_KEYWORDS})[\"']?(?P<sp>\s*)(?P<op>[:=])[ \t]*"
     r"(?:(?P<q>[\"'])(?P<qv>[^\"'\n]{3,200})(?P=q)|(?P<uv>[^\s\"'<>;,{}()\[\]]{3,200}))"
@@ -193,7 +211,7 @@ _TOKEN_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
 # netexec/crackmapexec success lines: "[+] DOMAIN\user:Password (Pwn3d!)" or ":<NT hash>".
 _NXC_CRED_RE = re.compile(r"\[\+\]\s+[^\s\\]+\\[^\s:\\]+:(?P<v>[^\s]+)")
 _HEX32 = re.compile(r"^[0-9A-Fa-f]{32}$")
-_URL_CRED_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://(?P<u>[^:/@\s]+):(?P<p>[^@/\s]+)@")
+_URL_CRED_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://(?P<u>[^:/@\s]*):(?P<p>[^@/\s]+)@")
 
 _TOOLS = (
     r"nxc|netexec|crackmapexec|cme|evil-winrm|smbclient(?:\.py)?|rpcclient|xfreerdp3?|sqlcmd|"
@@ -228,8 +246,10 @@ _IMPACKET_TARGET_RE = re.compile(
 
 # --- hashes (D-38) -------------------------------------------------------------------------
 
-_SECRETSDUMP_RE = re.compile(
-    r"(?m)^(?P<user>[^\s:]{1,256}):(?P<rid>\d+):(?P<lm>[0-9A-Fa-f]{32}):(?P<nt>[0-9A-Fa-f]{32}):::"
+_SECRETSDUMP_RE = re.compile(  # also behind the column prefix that netexec adds
+    r"(?:^|(?<=\s))(?P<user>[^\s:]{1,256}):(?P<rid>\d+):(?P<lm>[0-9A-Fa-f]{32}):"
+    r"(?P<nt>[0-9A-Fa-f]{32}):::",
+    re.MULTILINE,
 )
 _NETNTLMV2_RE = re.compile(
     r"(?<![\w$-])[^\s:]{1,64}::[^\s:]{0,64}:[0-9A-Fa-f]{16}:[0-9A-Fa-f]{32}:[0-9A-Fa-f]{32,}"
@@ -377,6 +397,8 @@ class RegexDetector:
         if "." in text:
             yield from self._names(text)
             for m in _IPV4_RE.finditer(text):
+                if _PRODUCT_VERSION_RE.search(text, max(0, m.start() - 12), m.start()):
+                    continue
                 yield m.start(), m.end(), "ipv4_cidr" if m.group(2) else "ipv4"
         if "@" in text:
             yield from self._emails(text)
@@ -391,6 +413,13 @@ class RegexDetector:
                 for m in _triggered(text, sep, _mac_start, _MAC_RE):
                     g = 1 if m.group(1) else 3
                     yield m.start(g), m.end(g), "mac"
+        for trigger, rx, etype in _LABELLED:
+            if trigger in text:
+                for m in rx.finditer(text):
+                    yield m.start(1), m.end(1), etype
+        if "svc" in low:
+            for m in _SERVICE_ACCOUNT_RE.finditer(text):
+                yield m.start(), m.end(), "username"
         yield from self._secrets(text, low)
         yield from self._hashes(text, low)
         if any(tool in low for tool in _TOOL_WORDS):
@@ -451,6 +480,12 @@ class RegexDetector:
             ):
                 continue  # code: `password = args.password`, `password=password`
             yield m.start(group), m.end(group), "secret"
+        if "ookie" in text:
+            for m in _COOKIE_RE.finditer(text):
+                yield m.start(1), m.end(1), "secret"
+        if "pw" in low or "passw" in low or "kennwort" in low:
+            for m in _LOOSE_PW_RE.finditer(text):
+                yield m.start(1), m.end(1), "secret"
         if "--p" in low:
             for m in _LONG_FLAG_RE.finditer(text):
                 g = "qv" if m.group("qv") is not None else "uv"

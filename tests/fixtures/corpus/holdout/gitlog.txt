@@ -1,0 +1,12 @@
+commit 9f2c41d07be3a5586cf1d20e4b7a93c8d61f5e02
+    Fix crash when the report has no findings
+
+    The exporter assumed at least one finding. Return an empty table instead and
+    add a test. Thanks to everyone who reported this.
+
+commit 1b7e90aa35c2d4f68e019b3c7d5a2f4e6c8b0d13
+    Bump requests from 2.32.3 to 2.32.4
+
+ src/export.py        | 12 ++++++++----
+ tests/test_export.py | 20 ++++++++++++++++++++
+I ran the linter and the type checker. Both are clean, so this is ready for review. Let me know if you want me to squash the commits.

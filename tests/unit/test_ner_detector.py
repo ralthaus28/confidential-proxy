@@ -53,6 +53,12 @@ def scan(
         ("org", "Microsoft Defender", None),
         ("org", "Active Directory", None),
         ("org", "Kunde", None),
+        ("person", "Der Angreifer", None),
+        ("person", "An attacker", None),
+        ("org", "Die Hofmatt", "Hofmatt"),
+        ("org", "The Faulk Group", "Faulk Group"),
+        ("org", "Konstruktionsabteilung", None),
+        ("person", "Dipl.-Ing. Svea Kobalt", "Svea Kobalt"),
         ("person", "Al", None),
         ("person", "user_01@x", None),
         ("org", "2024", None),
@@ -65,17 +71,34 @@ def test_clean_value(etype: str, value: str, expected: str | None) -> None:
 def test_findings_and_types(vault: Vault) -> None:
     backend = FakeNer({**NAMES, "report": ("location", 0.99)})
     found = scan(backend, vault, TEXT).findings
-    assert found == {("person", "Quirin Faulk"): 0.95, ("org", "Hofmatt Versicherung"): 0.9}
+    assert found == {
+        ("person", "Quirin Faulk"): 0.95,
+        ("person", "Faulk"): 0.95,
+        ("org", "Hofmatt Versicherung"): 0.9,
+    }
+
+
+def test_surname_follows_full_name(vault: Vault) -> None:  # D-49
+    names = {n: ("person", 0.9) for n in ("Vera Lindmoser", "Tom Stein", "Anna Li")}
+    text = "We met Vera Lindmoser, Tom Stein and Anna Li at noon."
+    values = {v for _, v in scan(FakeNer(names), vault, text).findings}
+    assert values == {*names, "Lindmoser"}  # not "Stein" (a word) and not "Li" (too short)
+
+
+def test_default_org_threshold_is_stricter() -> None:
+    cfg = NerDetectorConfig()
+    assert (cfg.threshold_for("person"), cfg.threshold_for("org")) == (0.6, 0.8)
+    assert NerDetectorConfig(thresholds={"person": 0.9}).threshold_for("org") == 0.8
 
 
 def test_thresholds_per_type(vault: Vault) -> None:  # FR-D-16
     backend = FakeNer({"Quirin Faulk": ("person", 0.65), "Hofmatt Versicherung": ("org", 0.65)})
     result = scan(backend, vault, TEXT, threshold=0.6, thresholds={"org": 0.7})
-    assert list(result.findings) == [("person", "Quirin Faulk")]
+    assert set(result.findings) == {("person", "Quirin Faulk"), ("person", "Faulk")}
     assert result.ignored == [("org", "Hofmatt Versicherung", 0.65)]
     # a lower threshold takes effect without running the model again
     backend.seen.clear()
-    result = scan(backend, vault, TEXT, threshold=0.6)
+    result = scan(backend, vault, TEXT, thresholds={"org": 0.6})
     assert ("org", "Hofmatt Versicherung") in result.findings
     assert backend.seen == [] and result.ignored == []
 
@@ -83,7 +106,9 @@ def test_thresholds_per_type(vault: Vault) -> None:  # FR-D-16
 def test_wrapped_and_marked_up_spellings(vault: Vault) -> None:  # D-49
     text = "The contact person is Quirin\n    Faulk for now.\n\nPlease ask **Quirin** Faulk again."
     found = scan(FakeNer(NAMES), vault, text).findings
-    assert {v for _, v in found} == {"Quirin Faulk", "Quirin\n    Faulk", "Quirin** Faulk"}
+    assert {v for _, v in found} == {
+        "Quirin Faulk", "Faulk", "Quirin\n    Faulk", "Quirin** Faulk",
+    }  # fmt: skip
 
 
 def test_each_chunk_is_scanned_once(vault: Vault) -> None:  # FR-D-13

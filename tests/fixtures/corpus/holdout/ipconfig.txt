@@ -1,0 +1,13 @@
+PS C:\Users\[[username:n.gasser]]\Documents> ipconfig /all
+   Host Name . . . . . . . . . . . . : [[hostname:AR-NB-0231]]
+   Primary Dns Suffix  . . . . . . . : [[domain:alpenruh.lan]]
+   Physical Address. . . . . . . . . : [[mac:8C-16-45-7B-02-E9]]
+   IPv4 Address. . . . . . . . . . . : [[ipv4:172.23.6.118]](Preferred)
+   Subnet Mask . . . . . . . . . . . : 255.255.254.0
+   Default Gateway . . . . . . . . . : [[ipv4:172.23.6.1]]
+PS C:\Users\[[username:n.gasser]]\Documents> whoami
+[[ad_account:alpenruh\n.gasser]]
+PS C:\> net user /domain [[username:therapie1]]
+Full Name                    Therapieraum 1
+PS C:\> $env:COMPUTERNAME
+[[hostname:AR-NB-0231]]

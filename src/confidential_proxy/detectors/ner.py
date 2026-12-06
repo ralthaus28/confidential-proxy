@@ -21,6 +21,7 @@ from typing import Any, Protocol
 from confidential_proxy.config import Config, NerDetectorConfig, default_data_dir
 from confidential_proxy.detectors.prose import prose_chunks
 from confidential_proxy.vault.allocator import WELL_KNOWN_ACCOUNTS
+from confidential_proxy.vault.normalize import AMBIGUOUS_NAMES
 from confidential_proxy.vault.store import Finding, Vault
 
 log = logging.getLogger(__name__)
@@ -50,8 +51,15 @@ class NerBackend(Protocol):
 # --- filtering -------------------------------------------------------------------------------
 
 _TITLES = re.compile(
-    r"^(?:(?:herrn?|frau|mr|mrs|ms|miss|dr|prof|ing|dipl|lic|sir|hr|fr)\b\.?\s*)+", re.IGNORECASE
+    r"^(?:(?:herrn?|frau|mr|mrs|ms|miss|dr|prof|ing|dipl|mag|lic|sir|hr|fr)\b[.\s-]*)+",
+    re.IGNORECASE,
 )
+_ARTICLES = re.compile(
+    r"^(?:the|an?|our|your|their|der|die|das|dem|den|des|eine?[mnrs]?|unsere?[mnrs]?|firma)\s+",
+    re.IGNORECASE,
+)
+_DEPARTMENT = re.compile(r"(?:abteilung|department|division|team|server|service)$", re.IGNORECASE)
+MIN_SURNAME_LEN = 4
 _TRIM = " \t\n.,;:!?'\"()[]<>*_`’“”„-"
 _NAME_CHARS = re.compile(r"^[^\W_][\w .,&'’+()/-]*$")
 
@@ -61,6 +69,9 @@ NOT_NAMES = frozenset(
     admin administrators assistant attacker auditor author claude client clients colleague
     consultant contact customer customers developer domain engineer employee employees guest
     helpdesk host it manager me operator owner pentester people person red team root server
+    audit betriebsrat board compliance controlling einkauf finance geschäftsleitung
+    geschäftsführung hr legal management marketing operations personal procurement revision sales
+    security vertrieb verwaltung vorstand
     staff support system team tester testers they user users vendor victim we you angreifer
     anwender auftraggeber auftragnehmer benutzer ansprechpartner berater entwickler firma ich
     kunde kunden kundin mitarbeiter mitarbeitende nutzer prüfer team tester unternehmen wir
@@ -83,13 +94,24 @@ _NOT_NAMES = frozenset(n.replace("~", " ") for n in NOT_NAMES) | WELL_KNOWN_ACCO
 
 def clean_value(etype: str, value: str) -> str | None:
     """The name itself, without titles and punctuation; None if it cannot be a name."""
-    out = value.strip(_TRIM)
+    out = _ARTICLES.sub("", value.strip(_TRIM))
     if etype == "person":
         out = _TITLES.sub("", out).strip(_TRIM)
     out = re.sub(r"['’]s$", "", out)
     if len(out) < 3 or not _NAME_CHARS.match(out) or sum(c.isalpha() for c in out) < 3:
         return None
-    return None if out.lower() in _NOT_NAMES else out
+    if out.lower() in _NOT_NAMES or (etype == "org" and _DEPARTMENT.search(out)):
+        return None
+    return out
+
+
+def _with_surname(etype: str, name: str) -> list[str]:
+    """People are named in full once and by surname afterwards (D-49)."""
+    last = name.split()[-1]
+    if etype != "person" or last == name or len(last) < MIN_SURNAME_LEN or not last.isalpha():
+        return [name]
+    ordinary = last.lower() in AMBIGUOUS_NAMES or last.lower() in _NOT_NAMES
+    return [name] if ordinary or last[0].islower() else [name, last]
 
 
 def _spellings(value: str, text: str) -> set[str]:
@@ -176,9 +198,10 @@ class NerDetector:
                 f for c in parts for f in known.get(c, ()) if self._accepted(f)
             ):
                 name = clean_value(etype, value)
-                for spelling in _spellings(name, text) if name else ():
-                    key = (etype, spelling)
-                    result.findings[key] = max(score, result.findings.get(key, 0.0))
+                for part in _with_surname(etype, name) if name else ():
+                    for spelling in _spellings(part, text):
+                        key = (etype, spelling)
+                        result.findings[key] = max(score, result.findings.get(key, 0.0))
         return result
 
     def _accepted(self, finding: Finding) -> bool:

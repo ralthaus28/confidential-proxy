@@ -10,7 +10,7 @@ The project is pre-release (0.x). Only the latest release on `main` receives fix
 
 | Version | Supported |
 |---|---|
-| 0.1.x | yes |
+| 0.2.x | yes |
 | older | no |
 
 ## Reporting a vulnerability
@@ -49,8 +49,8 @@ soon as practical and credited in the advisory unless you prefer otherwise.
 
 These are documented limits, not vulnerabilities (see the README):
 
-- Values no detector is designed to find, such as unseeded names of people or
-  organisations before NER exists, data inside images, or data hidden in encodings.
+- Values no detector is designed to find, such as names that NER misses or does not
+  look for (code, JSON, tables), data inside images, or data hidden in encodings.
 - What the model can infer from structure (network sizes, naming patterns).
 - A compromised local machine, a leaked vault key or passphrase.
 - Claude Code traffic that does not go through `ANTHROPIC_BASE_URL`.

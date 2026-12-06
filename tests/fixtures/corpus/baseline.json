@@ -1,0 +1,210 @@
+{
+  "holdout:regex": {
+    "ad_account": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "all": {
+      "precision": 1.0,
+      "recall": 0.576
+    },
+    "domain": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "email": {
+      "precision": 1.0,
+      "recall": 0.75
+    },
+    "hostname": {
+      "precision": 1.0,
+      "recall": 0.833
+    },
+    "ipv4": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "mac": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "org": {
+      "precision": 1.0,
+      "recall": 0.0
+    },
+    "person": {
+      "precision": 1.0,
+      "recall": 0.0
+    },
+    "secret": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "username": {
+      "precision": 1.0,
+      "recall": 0.25
+    }
+  },
+  "holdout:regex+gliner": {
+    "ad_account": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "all": {
+      "precision": 1.0,
+      "recall": 0.848
+    },
+    "domain": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "email": {
+      "precision": 1.0,
+      "recall": 0.75
+    },
+    "hostname": {
+      "precision": 1.0,
+      "recall": 0.833
+    },
+    "ipv4": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "mac": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "org": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "person": {
+      "precision": 1.0,
+      "recall": 0.933
+    },
+    "secret": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "username": {
+      "precision": 1.0,
+      "recall": 0.25
+    }
+  },
+  "regex": {
+    "ad_account": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "all": {
+      "precision": 1.0,
+      "recall": 0.754
+    },
+    "domain": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "email": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "hash": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "hostname": {
+      "precision": 1.0,
+      "recall": 0.964
+    },
+    "ipv4": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "ipv4_cidr": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "ipv6": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "mac": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "org": {
+      "precision": 1.0,
+      "recall": 0.0
+    },
+    "person": {
+      "precision": 1.0,
+      "recall": 0.0
+    },
+    "secret": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "username": {
+      "precision": 1.0,
+      "recall": 1.0
+    }
+  },
+  "regex+gliner": {
+    "ad_account": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "all": {
+      "precision": 0.992,
+      "recall": 0.952
+    },
+    "domain": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "email": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "hash": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "hostname": {
+      "precision": 1.0,
+      "recall": 0.964
+    },
+    "ipv4": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "ipv4_cidr": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "ipv6": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "mac": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "org": {
+      "precision": 0.9,
+      "recall": 0.909
+    },
+    "person": {
+      "precision": 1.0,
+      "recall": 0.789
+    },
+    "secret": {
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "username": {
+      "precision": 1.0,
+      "recall": 1.0
+    }
+  }
+}

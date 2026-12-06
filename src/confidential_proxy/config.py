@@ -196,7 +196,7 @@ class NerDetectorConfig(_Strict):
     thresholds: dict[NameType, Annotated[float, Field(ge=0.0, le=1.0)]] = Field(
         default_factory=dict
     )
-    """FR-D-16: per-type thresholds; types not listed use ``threshold``."""
+    """FR-D-16: per type, else ``threshold``. ``org`` defaults to 0.8 (measured, T-08)."""
     timeout_s: float = Field(default=120.0, gt=0)
     on_error: Literal["block", "degrade"] = "block"
     presidio_models: dict[str, str] = Field(
@@ -205,7 +205,8 @@ class NerDetectorConfig(_Strict):
     """Installed spaCy packages per language, for ``backend: presidio``."""
 
     def threshold_for(self, etype: NameType) -> float:
-        return self.thresholds.get(etype, self.threshold)
+        default = max(self.threshold, 0.8) if etype == "org" else self.threshold
+        return self.thresholds.get(etype, default)
 
 
 class LlmDetectorConfig(_Strict):

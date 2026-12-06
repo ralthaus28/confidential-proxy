@@ -1,0 +1,19 @@
+## Management summary
+
+[[org:Tarnwald Maschinenbau GmbH]] commissioned an internal penetration test between 16 and 27 November 2026. The kickoff took place with [[person:Vera Lindmoser]] (head of IT) and [[person:Lorenz Ebenhoch]]. [[person:Lindmoser]] confirmed that the production network is in scope, while the systems hosted by [[org:Donauhost]] are not.
+
+The testers obtained domain administrator privileges within two days. Three issues made this possible: SMB signing was not enforced, the service account [[username:svc_backup]] had a weak password, and the local administrator password was reused on all servers.
+
+### 4.2 Weak service account password
+
+The account was vulnerable to Kerberoasting. We requested a service ticket with Impacket and cracked it with Hashcat in four minutes. According to [[person:Jonas Osterrieder]], the password had not been changed since the migration by [[org:Brandtner & Pichl IT-Services]] in 2019. He will rotate it together with [[person:Vera]] next week.
+
+An attacker on the internal network can read any file on [[hostname:filer02.tarnwald.local]], including the payroll data of all employees. We recommend group managed service accounts, which Microsoft supports since Windows Server 2012.
+
+### Retest
+
+The retest is planned for March. Please send questions to [[email:pentest@grauspecht-security.example.ch]] or call [[person:Miriam Achleitner]] at [[org:Grauspecht Security]].
+
+I talked to [[person:jonas]] this morning, he says [[org:donauhost]] will not give us access before friday. can you add that to the limitations? also [[person:miriam]] wants the table sorted by severity.
+
+May I suggest that we mark this finding as high? It will be hard to explain otherwise. The grant was approved and the page is online.

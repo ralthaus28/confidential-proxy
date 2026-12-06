@@ -4,7 +4,7 @@
 |---|---|
 | Document | Software Requirements Specification (SRS) |
 | Version | 0.1 (draft for implementation start) |
-| Status | Decisions D-01 to D-48 fixed (see section 12) |
+| Status | Decisions D-01 to D-50 fixed (see section 12) |
 | Audience | Maintainers, contributors, Claude Code sessions working on this repo |
 
 Keywords **MUST**, **MUST NOT**, **SHOULD**, **MAY** follow RFC 2119.
@@ -205,6 +205,7 @@ Each requirement has an ID. Acceptance criteria (AC) are given where they are no
 | `username` | `j.doe` | `user0012` | |
 | `org` | `ACME Corp` | `ORG-03` | Customer and third-party names. |
 | `person` | `John Doe` | `PERSON-0004` | |
+| `location` | `Springfield` | `LOC-0002` | NER only, opt-in (D-44). |
 | `mac` | `00:1a:2b:3c:4d:5e` | `02:00:00:00:00:07` | Locally administered range. |
 | `secret` | password, token, key | `SECRET-0005` | Restorable by default (needed for commands). |
 | `hash` | NTLM, NetNTLMv2, … | `HASH-0006` | Same length/charset variant MAY be added later. |
@@ -483,6 +484,8 @@ Command name `cproxy` (D-16). Minimum set:
 | D-46 | **Persisted detection cache** (FR-D-13) moves from M5 to M4: "block scanned and its findings stored", per engagement, content hash and detector-set version, persisted in the vault DB, so a proxy restart does not rescan a long session with NER | NER on CPU makes a full rescan take minutes. |
 | D-47 | **NER mechanics:** runs in a worker thread with a timeout; `detectors.ner.on_error: block` (default, fail closed) or `degrade` (log and continue without NER), mirroring FR-D-12. Thresholds per type (FR-D-16, e.g. person 0.6, org 0.7); spans below threshold are ignored and logged as type plus keyed hash. NER sees text with vault and regex spans masked (FR-D-01). Allowlist applies, plus built-in common vendor/product names. T-08: synthetic labelled corpus (nmap, NetExec, BloodHound, Burp, Responder, EN/DE report prose) with a benchmark script; CI enforces regex precision/recall, NER results are a recorded local baseline (torch and the model are too heavy for every CI run) | Recorded at the start of M4. |
 | D-48 | **Complete detection before replacement** (fix in 0.1.1, refines D-41). Pass 1 repeats until storing new findings no longer changes what the detector recognises (at most 10 rounds, then the request is blocked). Cached scan and replacement results are only valid for the detector state that produced them (known domains, allowlist, patterns). A finding without a vault entry blocks the request already before replacement, because afterwards a neighbouring fresh pseudonym would hide the leftover from the post-check | In 0.1.0, `corp\user` or `host.corp.info` seen before the domain was known was only partly replaced: user name and host label were sent in clear. |
+| D-49 | **NER as implemented** (refines D-46, D-47). NER runs on the original text in chunks of at most 400 characters that end at paragraphs; findings already covered by the vault or regex stages are dropped afterwards. This replaces masking before the scan: results depend only on the text, so they stay cached when the vault grows. The cache holds the findings per chunk, encrypted, so threshold and allowlist changes need no new scan. System prompt, tool definitions and tool inputs are not scanned by NER. A timeout answers `503 ner_timeout`; finished chunks are kept and the retry continues. Titles and articles are removed from names; a full name also registers its surname. Detected names that are ordinary words (*Will*, *Beat*) only match capitalised. A name wrapped over a line break matches like one with a space and restores with a space. `org` needs a score of 0.8, everything else 0.6 | Measured on the T-08 corpus; GLiNER reaches about 3 KB/s on a laptop CPU, and int8 quantization lost all findings. |
+| D-50 | **Regex gaps found by T-08**, closed in 0.2.0: dump lines behind netexec's column prefix, machine and domain names that netexec, nmap and Responder label as such, session cookies, `Passwort`/`Kennwort`/`pw`, `svc_*` accounts, URL passwords without a user; browser versions are no longer IPs. **Benchmark sets:** the main corpus may be used for tuning; `corpus/holdout` must not be. First holdout measurement, before any change based on it: recall 0.83, precision 1.00 with GLiNER (0.56 and 1.00 with regex only). Known gaps there: bare user names (`username:`, `User Id=`, `C:\Users\…`) and the `ipconfig` host name | Numbers from a corpus used for tuning are too optimistic. |
 
 ### 12.2 Formerly open, now fixed as proposed (D-32)
 
