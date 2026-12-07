@@ -29,7 +29,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install
-        run: uv sync --locked --all-extras
+        run: uv sync --locked  # without the [ner] extra: torch is too heavy (D-47)
       - name: Ruff
         run: uv run ruff check . && uv run ruff format --check .
       - name: Mypy
@@ -38,6 +38,10 @@ jobs:
         run: uv run pytest -q --cov --cov-report=term-missing
       - name: Canary leak check (FR-A-02)
         run: uv run python scripts/check_canaries.py
+      - name: Detector benchmark, regex stage (T-08)
+        run: |
+          uv run python scripts/benchmark.py --check tests/fixtures/corpus/baseline.json
+          uv run python scripts/benchmark.py --holdout --check tests/fixtures/corpus/baseline.json
 
   audit:
     runs-on: ubuntu-latest
@@ -49,6 +53,7 @@ jobs:
       - name: pip-audit (NFR-03)
         run: |
           uv export --locked --all-extras --all-groups --no-emit-project --format requirements-txt -o requirements-audit.txt
+          sed -i 's/^\(torch==[0-9.]*\)+cpu/\1/' requirements-audit.txt  # local suffix, unknown to PyPI
           uvx pip-audit --strict --disable-pip -r requirements-audit.txt
 
   build:

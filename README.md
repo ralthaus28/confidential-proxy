@@ -6,11 +6,10 @@ customer names, secrets) with stable, type-preserving pseudonyms. Inbound, it re
 them. Claude Code and your local tools (MCP servers, shell) work with real values. The
 model provider sees only pseudonyms.
 
-> **Status: 0.1.1 (milestone M3), first usable version.** Do not use 0.1.0: it could send
-> parts of account and host names in clear (D-48). Vault, regex detection,
-> allowlist, fail-closed post-check, audit log and sanitized captures are in place.
-> NER (M4) and the local LLM checker (M5) are not, so names of people and organisations
-> are only replaced when you seed them. Read the limits below before using it on an
+> **Status: 0.2.0 (milestone M4), pre-release.** Vault, regex detection, optional name
+> detection (NER), allowlist, fail-closed post-check, audit log and sanitized captures are
+> in place. The local LLM checker (M5) is not. Do not use 0.1.0: it could send parts of
+> account and host names in clear (D-48). Read the limits below before using it on an
 > engagement.
 
 The full specification is [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
@@ -18,8 +17,17 @@ The full specification is [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
 ## Install
 
 ```bash
-uv sync --all-extras
+uv sync
 uv run cproxy --help
+```
+
+To find names of people and organisations automatically, add the NER detector (PyTorch and
+a model, about 2.5 GB in total; no GPU needed). The download is the only command that
+contacts anything but the configured upstream:
+
+```bash
+uv sync --extra ner
+uv run cproxy ner download          # once; then set detectors.ner.enabled: true
 ```
 
 ## Workflow
@@ -69,9 +77,14 @@ The proxy reduces exposure. It does not certify that no confidential data leaves
 - **Only API traffic through `ANTHROPIC_BASE_URL` is covered.** OAuth token refresh,
   account calls and telemetry are not. See [`docs/CLAUDE_CODE_SETUP.md`](docs/CLAUDE_CODE_SETUP.md)
   for how to minimise that traffic.
-- **Names are only replaced when known.** Until NER (M4) and the LLM checker (M5) exist,
-  people, organisations and bare internal names must be seeded. Hosts under a known domain,
-  IPs, e-mails, accounts, passwords in common forms and hashes are detected automatically.
+- **Names:** without NER, people and organisations are only replaced if you seed them. With
+  NER, prose in English and German is covered well but not completely, and names that occur
+  only in code, JSON or tables are not searched for. Seed what you know either way.
+- **Bare internal names** (a user name or machine name without domain or other context) are
+  often missed.
+- **Measured:** on synthetic text not used for tuning, 83 % of the confidential values were
+  replaced completely with NER and 56 % without (66 values; `scripts/benchmark.py`). Nothing
+  was seeded for this test. Seeding closes much of the gap.
 - **Images and documents** are forwarded as they are (the strip policy arrives in M6).
 - **The local LLM checker (M5) can be prompt-injected** by tool output. It will therefore
   only add findings and never remove those of other detectors.

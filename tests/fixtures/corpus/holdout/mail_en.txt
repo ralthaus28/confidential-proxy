@@ -1,0 +1,16 @@
+From: [[person:Reinhold Tschudin]] <[[email:r.tschudin@alpenruh-klinik.ch]]>
+To: [[person:Aylin Demirtas]] <[[email:aylin@demirtas-consulting.example.net]]>
+Subject: Re: access for the retest
+
+Hi [[person:Aylin]],
+
+thanks for the draft. [[person:Noemi]] and I went through it yesterday and only have small remarks. Could you mention that [[org:Medisoft Rheintal]] already closed the RDP port? Their contact is [[person:Pascal Odermatt]].
+
+The VPN account is the same as last time. If the login fails, call our helpdesk and ask for a reset.
+
+Best regards
+[[person:Reinhold]]
+
+--
+[[person:Reinhold Tschudin]] | Head of Infrastructure
+[[org:Klinik Alpenruh]]

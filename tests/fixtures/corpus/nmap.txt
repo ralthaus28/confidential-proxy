@@ -1,0 +1,33 @@
+# Nmap 7.95 scan initiated Mon Nov 16 09:12:44 2026 as: nmap -sV -sC -p 22,80,443,445,3389 -oA scans/internal [[ipv4_cidr:10.52.8.0/24]]
+Nmap scan report for [[hostname:dc01.tarnwald.local]] ([[ipv4:10.52.8.10]])
+Host is up (0.00052s latency).
+PORT     STATE SERVICE       VERSION
+53/tcp   open  domain        Simple DNS Plus
+88/tcp   open  kerberos-sec  Microsoft Windows Kerberos (server time: 2026-11-16 08:13:02Z)
+389/tcp  open  ldap          Microsoft Windows Active Directory LDAP (Domain: [[domain:tarnwald.local]]0., Site: Default-First-Site-Name)
+445/tcp  open  microsoft-ds?
+3389/tcp open  ms-wbt-server Microsoft Terminal Services
+| rdp-ntlm-info:
+|   Target_Name: [[domain:TARNWALD]]
+|   NetBIOS_Computer_Name: [[hostname:DC01]]
+|   DNS_Domain_Name: [[domain:tarnwald.local]]
+|   DNS_Computer_Name: [[hostname:dc01.tarnwald.local]]
+|_  Product_Version: 10.0.20348
+| ssl-cert: Subject: commonName=[[hostname:dc01.tarnwald.local]]
+| Not valid before: 2026-06-02T11:20:31
+MAC Address: [[mac:00:50:56:A3:1F:7C]] (VMware)
+
+Nmap scan report for [[hostname:print-og2.tarnwald.local]] ([[ipv4:10.52.8.61]])
+80/tcp  open  http    Apache httpd 2.4.57 ((Debian))
+|_http-title: Site doesn't have a title (text/html).
+443/tcp open  ssl/http nginx 1.24.0
+| ssl-cert: Subject: commonName=intranet/organizationName=[[org:Tarnwald Maschinenbau GmbH]]/countryName=AT
+| Subject Alternative Name: DNS:[[hostname:intranet.tarnwald-maschinenbau.at]], DNS:[[hostname:wiki.tarnwald-maschinenbau.at]]
+
+Nmap scan report for [[ipv4:10.52.8.77]]
+22/tcp open  ssh     OpenSSH 9.2p1 Debian 2+deb12u3 (protocol 2.0)
+| ssh-hostkey:
+|   256 3a:9c:11:7e:52:0d:ab:44:91:5f:02:6e:c8:33:77:1b (ECDSA)
+MAC Address: [[mac:3C:EC:EF:12:9A:04]] (Super Micro Computer)
+Service Info: OS: Linux; CPE: cpe:/o:linux:linux_kernel
+# Nmap done at Mon Nov 16 09:15:21 2026 -- 256 IP addresses (3 hosts up) scanned in 157.20 seconds

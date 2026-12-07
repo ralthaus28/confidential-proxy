@@ -23,9 +23,29 @@ CASE_INSENSITIVE: frozenset[str] = frozenset(
         "username",
         "org",
         "person",
+        "location",
         "mac",
         "hash",
     }
+)
+
+# Names that are also ordinary words (English, German). When a detector finds one, only its
+# capitalised spellings are replaced, or "will" and "beat" would vanish from every text (D-49).
+AMBIGUOUS_NAMES: frozenset[str] = frozenset(
+    """
+    ace amber angel april art ash august autumn bill bob buck bush carol chance chase chip
+    christian cliff crystal dawn dean dick dot drew earnest eve faith frank gene ginger glen
+    grace grant guy harmony hazel heath holly hope hunter iris ivy jack jade jasmine jay jean
+    jimmy joy june king lance lane lee lily mark marsh mason max may melody miles misty nick
+    olive page paige pat patience paris pearl peg penny pierce poppy price prince ray reed rich
+    rob robin rock rod rose ruby rusty sandy scarlet sky stone sue summer teddy terry tom tony
+    trinity victor violet wade ward warren west will willow winter wolf wood woods young
+    alt arm bach bauer beat berg blank bock braun ernst esel fink fuchs gross groß hahn hart
+    heide herr hirsch horn huber jung kaiser kern klein koch könig krug kurz lang lange laut licht
+    maler marder mut neu nagel ost reich reif richter ritter rot roth sauer schmied schneider
+    schnell schwarz sommer stark stein stern sturm süß vogel voll wagner weber weiss weiß wild
+    winkler zimmermann
+    """.split()  # noqa: SIM905 - readable word list
 )
 
 # Multi-label public suffixes. Small built-in set (D-33); everything else is

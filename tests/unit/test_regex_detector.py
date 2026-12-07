@@ -112,6 +112,30 @@ def test_extra_patterns(tmp_path: object) -> None:  # FR-D-04
     assert ("generic", "PRJ-1234") in [(s.type, "PRJ-1234") for s in d.detect_sync("x PRJ-1234 y")]
 
 
+TOOL_OUTPUT = [  # gaps found by the T-08 benchmark
+    ("hash", "SMB  10.0.0.5  445  FS9  helper_x:1001:aad3b435b51404eeaad3b435b51404ee:0123456789abcdef0123456789abcdef:::", "0123456789abcdef0123456789abcdef"),
+    ("username", "SMB  10.0.0.5  445  FS9  helper_x:1001:aad3b435b51404eeaad3b435b51404ee:0123456789abcdef0123456789abcdef:::", "helper_x"),
+    ("hostname", "SMB 10.0.0.5 445 FS9 [*] Windows Server 2019 x64 (name:FS9) (domain:acme.local)", "FS9"),
+    ("hostname", "SMB 10.0.0.5 445 WKS-077 [*] Windows 11 x64 (name:WKS-077) (domain:WKS-077)", "WKS-077"),
+    ("hostname", "|   NetBIOS_Computer_Name: FS9", "FS9"),
+    ("domain", "|   Target_Name: ACMECORP", "ACMECORP"),
+    ("domain", "LDAP (Domain: acme.local0., Site: Default-First-Site-Name)", "acme.local"),
+    ("hostname", "[*] [LLMNR]  Poisoned answer sent to 10.0.0.9 for name filer9", "filer9"),
+    ("secret", "Cookie: lang=de; SESSIONID=9f3c1b77e0a94d52b6d8", "9f3c1b77e0a94d52b6d8"),
+    ("secret", "Set-Cookie: PHPSESSID=abcdef0123456789; path=/", "abcdef0123456789"),
+    ("secret", "REDIS_URL=redis://:Wq8zTest@10.0.0.4:6379/0", "Wq8zTest"),
+    ("secret", "Passwort: Winter2025", "Winter2025"),
+    ("secret", "Kennwort=Sommer!1", "Sommer!1"),
+    ("secret", "SQL service, pw Sql-Dienst77", "Sql-Dienst77"),
+    ("username", "the account svc_backup was used", "svc_backup"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("etype", "text", "value"), TOOL_OUTPUT)
+def test_tool_output(etype: str, text: str, value: str) -> None:
+    assert (etype, value) in found(text)
+
+
 # --- negatives ---------------------------------------------------------------------------
 
 NEGATIVE = [
@@ -132,6 +156,9 @@ NEGATIVE = [
     "password = args.password; token = self.token; password=password",
     "password: ${DB_PASS} secret=<redacted> token: '***' pwd=None",
     "CVE-2024-12345 and CWE-79",
+    "Mozilla/5.0 AppleWebKit/537.36 Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0",
+    "the pw field and pw length; passwort vergessen? cookie lang=de; theme=dark",
+    "(name:str) (domain:str) for name in names",
 ]
 
 

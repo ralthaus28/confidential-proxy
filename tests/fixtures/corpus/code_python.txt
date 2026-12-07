@@ -1,0 +1,37 @@
+"""Parse scan results and create findings.
+
+The parser reads the XML file written by Nmap and returns one record per open port. Call
+it from the command line or import it in a Jupyter notebook. Django is not required.
+"""
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+DEFAULT_TIMEOUT = 30.0
+
+
+@dataclass
+class Service:
+    host: str
+    port: int
+    name: str = "unknown"
+
+    def label(self) -> str:
+        # Use the product name if Nmap could detect it, otherwise the port number.
+        return f"{self.name}/{self.port}"
+
+
+def parse(path: Path, token: str | None = None) -> list[Service]:
+    password = os.environ.get("REPORT_PASSWORD")
+    if not path.exists():
+        log.warning("file not found: %s", path.name)
+        raise FileNotFoundError(path)
+    data = json.loads(path.read_text())
+    return [Service(d["host"], d["port"]) for d in data.get("services", [])]
+
+
+assert parse(Path("tests/data/empty.json")) == []
+version = "2.14.3"
+checksum = "d41d8cd98f00b204e9800998ecf8427e"
+url = "https://docs.python.org/3/library/pathlib.html"

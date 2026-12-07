@@ -1,7 +1,7 @@
 # Using confidential-proxy with Claude Code
 
-> **Version 0.1.0:** seed what you know (see the README workflow) before the first
-> session; names of people and organisations are not detected automatically yet (M4).
+> Seed what you know (see the README workflow) before the first session. Names of people and
+> organisations are found automatically only with the NER detector enabled.
 
 ## 1. Create an engagement and start the proxy
 

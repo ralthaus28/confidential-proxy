@@ -1,6 +1,6 @@
 [project]
 name = "confidential-proxy"
-version = "0.1.1"
+version = "0.2.0"
 description = "Self-hosted reverse proxy that pseudonymizes confidential data between Claude Code and the Anthropic Messages API."
 readme = "README.md"
 license = "Apache-2.0"
@@ -28,6 +28,11 @@ dependencies = [
     "uvicorn>=0.34",
 ]
 
+[project.optional-dependencies]
+# Heavy ML dependencies stay out of the core install (FR-D-05, D-43).
+ner = ["gliner>=0.2.20", "protobuf>=5", "torch>=2.6"]  # protobuf: tokenizer conversion
+presidio = ["presidio-analyzer>=2.2.350"]
+
 [project.scripts]
 cproxy = "confidential_proxy.cli:main"
 
@@ -45,6 +50,15 @@ dev = [
 requires = ["uv_build>=0.9,<0.14"]
 build-backend = "uv_build"
 
+# CPU-only torch for development: the default Linux wheels pull in several GB of CUDA.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", extra = "ner" }]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
@@ -52,6 +66,7 @@ target-version = "py312"
 extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
+allowed-confusables = ["’"]
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PT", "TID"]
 
 [tool.ruff.lint.per-file-ignores]
@@ -66,7 +81,7 @@ plugins = ["pydantic.mypy"]
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["ahocorasick"]
+module = ["ahocorasick", "gliner.*", "huggingface_hub.*", "presidio_analyzer.*", "spacy.*", "torch.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

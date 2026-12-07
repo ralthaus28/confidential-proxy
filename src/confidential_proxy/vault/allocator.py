@@ -52,6 +52,7 @@ _FORMATS: dict[str, tuple[str, str]] = {
     "username": ("user", "user{:04d}"),
     "org": ("orgname", "ORG-{:02d}"),
     "person": ("person", "PERSON-{:04d}"),
+    "location": ("location", "LOC-{:04d}"),
     "secret": ("secret", "SECRET-{:04d}"),
     "hash": ("hash", "HASH-{:04d}"),
     "blob": ("blob", "BLOB-{:04d}"),

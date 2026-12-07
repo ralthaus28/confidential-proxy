@@ -1,0 +1,22 @@
+I'll look at the failing test first. The error comes from the config loader, which does not handle an empty file.
+
+Update README.md and run `npm run build` again. Then check package.json, tsconfig.json and src/index.ts.
+
+     1→# Project setup
+     2→
+     3→Install Docker and Node.js, then start the containers with docker compose up.
+     4→The default port is 8080. Open http://localhost:8080 in Firefox or Chrome.
+     5→Contributions are welcome. Please read the guidelines before you open a pull request.
+
+drwxr-xr-x. 1 user user  412 Nov 16 10:02 src
+-rw-r--r--. 1 user user 1204 Nov 16 10:02 pyproject.toml
+On branch main
+Your branch is up to date with 'origin/main'.
+3 files changed, 41 insertions(+), 7 deletions(-)
+commit 4a95f71c0de1b7d7a9e3f0c2b5d4e6f708192a3b
+
+The tests pass now. I changed two functions and added a regression test. Should I also update the changelog?
+
+<system-reminder>
+As you answer the user's questions, you can use the following context. Today's date is 2026-11-16.
+</system-reminder>

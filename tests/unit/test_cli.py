@@ -202,3 +202,45 @@ def test_export_import(cfgfile: Path, tmp_path: Path) -> None:  # FR-V-11
     assert "1 entries" in imp.output
     again = runner.invoke(cli.app, ["engagement", "import", "copy", str(dump), "-c", str(cfgfile)])
     assert again.exit_code == 3
+
+
+def test_serve_refuses_ner_without_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: pytest.fail("server started"))
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(
+        f"vault: {{ data_dir: '{tmp_path}' }}\ndetectors: {{ ner: {{ enabled: true }} }}\n"
+    )
+    result = runner.invoke(cli.app, ["serve", "-c", str(cfg)])
+    assert result.exit_code == cli.EXIT_CONFIG_ERROR
+    assert "cproxy ner download" in result.output
+
+
+def test_scan_includes_names(
+    cfgfile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from confidential_proxy.config import NerDetectorConfig
+    from confidential_proxy.detectors.ner import NerDetector
+    from tests.ner_helpers import FakeNer
+
+    fake = FakeNer({"Quirin Faulk": ("person", 0.9)})
+    monkeypatch.setattr(cli, "build_ner_detector", lambda c: NerDetector(NerDetectorConfig(), fake))
+    notes = tmp_path / "n.txt"
+    notes.write_text("Please ask Quirin Faulk about it.\n")
+    for _ in range(2):  # nothing is stored, so the second run scans again
+        out = runner.invoke(cli.app, ["scan", "demo", str(notes), "-c", str(cfgfile)])
+        assert "1:12\tperson\t(new)\tner" in out.output, out.output
+        assert "Quirin" not in out.output
+    assert len(fake.seen) == 2
+
+
+def test_ner_download_errors(
+    cfgfile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_cfg: object) -> None:
+        raise OSError("no route to host")
+
+    monkeypatch.setattr(cli, "download_model", fail)
+    out = runner.invoke(cli.app, ["ner", "download", "-c", str(cfgfile)])
+    assert out.exit_code == cli.EXIT_USAGE and "download failed (OSError)" in out.output
+    monkeypatch.setenv("CPROXY_DETECTORS__NER__BACKEND", "presidio")
+    assert "install spaCy" in runner.invoke(cli.app, ["ner", "download", "-c", str(cfgfile)]).output

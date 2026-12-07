@@ -1,0 +1,16 @@
+Starting enum4linux-ng v1.3.4
+[*] Target ........... [[ipv4:172.23.5.4]]
+[*] Username ......... ''
+[+] Domain: [[domain:ALPENRUH]]
+[+] Domain SID: S-1-5-21-1044212331-3920011244-118293847
+[+] Found domain information via SMB
+NetBIOS computer name: [[hostname:ARDC2]]
+NetBIOS domain name: [[domain:ALPENRUH]]
+DNS domain: [[domain:alpenruh.lan]]
+FQDN: [[hostname:ardc2.alpenruh.lan]]
+user:[ [[username:n.gasser]] ] rid:[0x44f]
+user:[ [[username:therapie1]] ] rid:[0x450]
+'1103':
+  username: [[username:n.gasser]]
+  name: [[person:Noemi Gasser]]
+  description: Pflegeleitung Haus B

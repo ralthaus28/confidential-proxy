@@ -16,11 +16,12 @@ A self-hosted reverse proxy between Claude Code and the Anthropic Messages API. 
 
 ## Commands
 ```bash
-uv sync --all-extras            # install
+uv sync                         # install (--extra ner: name detection, pulls in torch)
 uv run pytest -q                # all tests
 uv run pytest tests/property    # property tests (round-trip invariants)
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src
+uv run python scripts/benchmark.py --check tests/fixtures/corpus/baseline.json   # T-08; never tune on corpus/holdout
 uv run cproxy serve --config config.example.yaml
 ```
 

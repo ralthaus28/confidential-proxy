@@ -1,0 +1,11 @@
+Protokoll Schlussbesprechung, 4. Dezember 2026
+
+Anwesend: [[person:Noemi Gasser]], [[person:Reinhold Tschudin]], [[person:Aylin Demirtas]] (extern)
+Entschuldigt: [[person:M. Caviezel]]
+
+1. Die [[org:Klinik Alpenruh]] akzeptiert den Bericht. Frau [[person:Gasser]] bittet um eine Kurzfassung für den Stiftungsrat.
+2. [[person:Tschudin]] erklärt, dass die [[org:Medisoft Rheintal AG]] das Klinikinformationssystem wartet. Der Fernzugriff läuft über deren Jumphost.
+3. Die Passwortrichtlinie wird bis Ende Januar angepasst. Verantwortlich ist [[person:Aylin Demirtas]].
+4. Offene Punkte klärt das Team direkt mit dem Hersteller.
+
+Nächster Termin: Montag, 14 Uhr, Sitzungszimmer Säntis.

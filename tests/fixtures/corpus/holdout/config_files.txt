@@ -1,0 +1,18 @@
+# /etc/hosts
+127.0.0.1   localhost
+[[ipv4:172.23.5.31]] [[hostname:kis-db.alpenruh.lan]] [[hostname:kis-db]]
+
+<connectionStrings>
+  <add name="Kis" connectionString="Server=[[hostname:kis-db]];Database=kis_prod;User Id=[[username:kisapp]];Password=[[secret:t8!Lorbeer]];" />
+</connectionStrings>
+
+Host jump
+  HostName [[ipv4:203.0.113.88]]
+  User [[username:ngasser-adm]]
+  IdentityFile ~/.ssh/id_ed25519
+
+DB_HOST=[[hostname:kis-db.alpenruh.lan]]
+DB_PASS=[[secret:t8!Lorbeer]]
+REDIS_URL=redis://:[[secret:Wq7zPp01]]@[[ipv4:172.23.5.40]]:6379/0
+SMTP_FROM=[[email:noreply@alpenruh-klinik.ch]]
+LOG_LEVEL=info

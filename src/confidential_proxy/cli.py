@@ -5,9 +5,11 @@ Commands not implemented yet exit with code 2 and name their milestone.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 import os
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -20,14 +22,16 @@ from confidential_proxy.audit import VaultLogFilter
 from confidential_proxy.config import (
     Config,
     ConfigError,
+    EngagementOverrides,
     EntityType,
     load_config,
     validate_engagement_name,
 )
+from confidential_proxy.detectors.ner import NerError, build_ner_detector, download_model
 from confidential_proxy.detectors.regex import RegexDetector
 from confidential_proxy.engagement import PASSPHRASE_ENV, Engagements
-from confidential_proxy.sanitize.pipeline import build_regex_detector
-from confidential_proxy.sanitize.spans import merge_spans
+from confidential_proxy.sanitize.pipeline import build_allowlist, build_regex_detector, is_new_name
+from confidential_proxy.sanitize.spans import Span, merge_spans
 from confidential_proxy.sanitize.text import find_spans
 from confidential_proxy.seeding import ENTITY_TYPES, SeedFileError, auto_type, parse_seed_file
 from confidential_proxy.vault.keys import VaultKeyError
@@ -51,6 +55,8 @@ vault_app = typer.Typer(help="Inspect vault entries.", no_args_is_help=True)
 app.add_typer(engagement_app, name="engagement")
 app.add_typer(seed_app, name="seed")
 app.add_typer(vault_app, name="vault")
+ner_app = typer.Typer(help="Model for the NER detector.", no_args_is_help=True)
+app.add_typer(ner_app, name="ner")
 
 ConfigOpt = Annotated[
     Path | None,
@@ -120,8 +126,17 @@ def serve(config: ConfigOpt = None) -> None:
     log_filter = VaultLogFilter(engagements.matchers)  # FR-A-02
     for handler in logging.getLogger().handlers:
         handler.addFilter(log_filter)
+    if cfg.detectors.llm.enabled:
+        logging.getLogger(__name__).warning(
+            "detectors.llm.enabled has no effect yet: the LLM checker arrives in M5"
+        )
+    try:
+        application = create_app(cfg, engagements=engagements)
+    except NerError as exc:
+        typer.echo(f"cproxy: {exc} (or set detectors.ner.enabled: false)", err=True)
+        raise typer.Exit(EXIT_CONFIG_ERROR) from None
     uvicorn.run(
-        create_app(cfg, engagements=engagements),
+        application,
         host=cfg.listen.host,
         port=cfg.listen.port,
         log_level=cfg.log_level.lower(),
@@ -131,6 +146,25 @@ def serve(config: ConfigOpt = None) -> None:
         proxy_headers=False,
         log_config=None,  # uvicorn logs go through the filtered root handler
     )
+
+
+@ner_app.command("download")
+def ner_download(config: ConfigOpt = None) -> None:
+    """Download the NER model once (about 1.2 GB). The proxy itself never does (D-43)."""
+    cfg = _load(config)
+    if cfg.detectors.ner.backend != "gliner":
+        typer.echo("cproxy: only for backend gliner; install spaCy models as packages", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    typer.echo(f"downloading {cfg.detectors.ner.model} from huggingface.co ...")
+    try:
+        path = download_model(cfg)
+    except NerError as exc:
+        typer.echo(f"cproxy: {exc}", err=True)
+        raise typer.Exit(EXIT_USAGE) from None
+    except Exception as exc:
+        typer.echo(f"cproxy: download failed ({type(exc).__name__})", err=True)
+        raise typer.Exit(EXIT_USAGE) from None
+    typer.echo(f"model ready at {path}")
 
 
 @engagement_app.command("create")
@@ -410,6 +444,35 @@ def allow(
     typer.echo(f"allowlisted {entry.type} {entry.pseudonym}")
 
 
+def _scan_names(
+    cfg: Config,
+    overrides: EngagementOverrides,
+    vault: Vault,
+    matcher: VaultMatcher,
+    detector: RegexDetector | None,
+    text: str,
+) -> list[Span]:
+    """NER findings for ``scan``, with positions. Stores nothing."""
+    try:
+        ner = build_ner_detector(cfg)
+        if ner is None:
+            return []
+        try:
+            found = asyncio.run(ner.scan([text], vault, store=False)).findings
+        finally:
+            ner.close()
+    except (NerError, TimeoutError) as exc:
+        typer.echo(f"cproxy: NER failed: {exc or 'timeout'}", err=True)
+        raise typer.Exit(EXIT_USAGE) from None
+    allow = build_allowlist(cfg, overrides, matcher)
+    out = []
+    for (etype, value), score in found.items():
+        if is_new_name(etype, value, matcher, detector, allow):
+            for m in re.finditer(rf"(?<!\w){re.escape(value)}(?!\w)", text, re.IGNORECASE):
+                out.append(Span(m.start(), m.end(), etype, score, "ner"))
+    return out
+
+
 @app.command()
 def scan(
     name: NameArg,
@@ -428,6 +491,7 @@ def scan(
         typer.echo(f"cproxy: {file}: {exc.strerror}", err=True)
         raise typer.Exit(EXIT_USAGE) from None
     spans, unmapped = find_spans(text, matcher, detector)
+    unmapped += _scan_names(cfg, engagements.overrides(name), vault, matcher, detector, text)
     existing = new = 0
     for s in merge_spans(spans + unmapped):
         line = text.count("\n", 0, s.start) + 1
