@@ -7,6 +7,7 @@ namespace (D-41), and returned unmerged; overlap resolution is FR-S-08.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import re
 from collections.abc import Callable, Iterator, Sequence
@@ -310,6 +311,13 @@ class RegexDetector:
         self._extra = [(re.compile(p.pattern), p.type) for p in extra_patterns]
         self._suffix = domain_suffix.lower()
         self._pool = ipv4_pool
+        parts = [
+            *allowlist.fingerprint_parts(), "|", *sorted(known_domains), "|",
+            *(f"{p.type}={p.pattern}" for p in extra_patterns), "|", self._suffix, str(ipv4_pool),
+        ]  # fmt: skip
+        self.fingerprint = hashlib.sha256("\0".join(parts).encode()).hexdigest()
+        """Changes whenever the detector could report different findings for the same text
+        (D-48). Derived from real values: in-memory cache key only, never logged or stored."""
 
     async def detect(self, text: str, ctx: object = None) -> list[Span]:
         return self.detect_sync(text)

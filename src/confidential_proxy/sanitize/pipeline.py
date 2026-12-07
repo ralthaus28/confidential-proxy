@@ -27,6 +27,8 @@ log = logging.getLogger(__name__)
 
 Endpoint = Literal["messages", "count_tokens"]
 
+MAX_DETECT_ROUNDS = 10
+
 
 @dataclass(frozen=True, slots=True)
 class RequestContext:
@@ -110,20 +112,31 @@ class VaultSanitizer:
         attribution = self._config.policies.attribution_pattern
         digests: dict[int, str] = {}
         raw = self._detector(ctx.engagement, snapshot.matcher)
+        fingerprint = raw.fingerprint if raw is not None else ""
         detector = MemoDetector(raw) if raw is not None else None
-        if detector is not None:
+        # New entries can teach the detector new domains, which can reveal more findings in
+        # text it has already seen. Repeat until its knowledge no longer changes (D-48).
+        for _ in range(MAX_DETECT_ROUNDS):
+            if detector is None:
+                break
             scan = DetectWalker(
                 snapshot.matcher, engagement=ctx.engagement, version=snapshot.version,
                 cache=self._cache, detector=detector, digests=digests,
-                attribution_pattern=attribution,
+                attribution_pattern=attribution, fingerprint=fingerprint,
             )  # fmt: skip
             scan.walk(parsed)
-            report.new_entries = self._allocate(ctx, snapshot.matcher, scan.findings)
+            new = self._allocate(ctx, snapshot.matcher, scan.findings)
             scan.commit()
-            if report.new_entries:
-                snapshot = self._engagements.snapshot(ctx.engagement)
-                raw = self._detector(ctx.engagement, snapshot.matcher)
-                detector = MemoDetector(raw) if raw is not None else None
+            if not new:
+                break
+            report.new_entries += new
+            snapshot = self._engagements.snapshot(ctx.engagement)
+            raw = self._detector(ctx.engagement, snapshot.matcher)
+            if raw is None or raw.fingerprint == fingerprint:
+                break
+            fingerprint, detector = raw.fingerprint, MemoDetector(raw)
+        else:
+            raise PipelineBlocked("detection_unstable")
         t1 = time.monotonic()
         stats: Counter[tuple[str, str]] = Counter()
         walker = RequestWalker(
@@ -136,6 +149,7 @@ class VaultSanitizer:
             detector=detector,
             stats=stats,
             digests=digests,
+            fingerprint=fingerprint,
         )
         out = walker.walk(parsed)
         data = encode_json(out, walker.encoded).encode()

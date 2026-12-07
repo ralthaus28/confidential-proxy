@@ -90,6 +90,9 @@ class Allowlist:
         self._domains = frozenset(d for d in BUILTIN_DOMAINS if not d.startswith("="))
         self._exact_domains = frozenset(d[1:] for d in BUILTIN_DOMAINS if d.startswith("="))
 
+    def fingerprint_parts(self) -> list[str]:
+        return [*sorted(self._values), "|", *(p.pattern for p in self._patterns)]
+
     def allowed(self, etype: str, value: str) -> bool:
         low = value.strip().lower().rstrip(".")
         if low in self._values or any(p.fullmatch(value) for p in self._patterns):
